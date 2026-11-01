@@ -847,10 +847,14 @@ export function tradeProblemKeys(detail) {
 // A result's detail in words. tr: the game's translate (may throw).
 export function reasonText(kind, detail, tr = s => s) {
     if (!detail) return '';
+    // only text with a loc symbol ('[AnimalList_Problem_Infected]') goes to
+    // the game's translate: in game it turned the mod's own words into
+    // "Parse error in '…'" (2026-11-01, every animal of a Quick release)
     const safe = s => {
+        if (!/\[\w+[\]:]/.test(s)) return null;
         try {
             const v = tr(s);
-            return typeof v === 'string' && v && !v.startsWith('[') ? v : null;
+            return typeof v === 'string' && v && !v.startsWith('[') && !/^Parse error\b/.test(v) ? v : null;
         }
         catch (e) {
             return null;

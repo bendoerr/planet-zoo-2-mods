@@ -1517,7 +1517,8 @@ function quickCard(s, pct, running, cur) {
         else if (r.status === 'pending') text = `· ${rowLabel(r.guid)} · not sent`;
         else if (r.status === 'working') text = `… ${rowLabel(r.guid)}`;
         else text = `✕ ${rowLabel(r.guid)} · ${RESULT_WORDS[r.kind] || r.status}`;
-        const why = r.detail && r.kind !== 'unconfirmed' ? reasonText('untradeable', r.detail, t) : '';
+        // (one on its way has only "goes with the others": the card says so)
+        const why = r.detail && r.kind !== 'unconfirmed' && r.status !== 'working' ? reasonText('untradeable', r.detail, t) : '';
         card.appendChild(h(`div.PZ2QoL_mdRunLine.${cls}`, { text: `${text}${why ? `: ${why}` : ''}`, title: `${text}${why ? ` (${why})` : ''}` }));
     }
     if (s.results.length > 12) card.appendChild(h('div.PZ2QoL_mdRunLine', { text: `and ${s.results.length - 12} more` }));

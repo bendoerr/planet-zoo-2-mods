@@ -29,7 +29,7 @@ import { breadcrumb, onErrorReported, reportError } from '/js/mods/pz2qol/errors
 import { gameOnTop } from '/js/mods/pz2qol/cover.js';
 import { dlog, logPriceDecision } from '/js/mods/pz2qol/debuglog.js';
 import { getPaceMs, onPace, paceSlider } from '/js/mods/pz2qol/pace.js';
-import { deskRows, encodeJob, partialJobText, PREGNANT_TEXT, RESULT_WORDS, rowFingerprint, STEP_WORDS, summaryText, tally } from '/js/mods/pz2qol/listercore.js';
+import { deskRows, encodeJob, partialJobText, PREGNANT_TEXT, reasonText, RESULT_WORDS, rowFingerprint, STEP_WORDS, summaryText, tally } from '/js/mods/pz2qol/listercore.js';
 import {
     capsAgeMs, engineCaps, engineRunning, engineUsable, engineWhyNot, getEngineState, lastCaps, onEngineState, resolveGuids, setEnginePace, startEngineRun, stopEngineRun,
 } from '/js/mods/pz2qol/listerlua.js';
@@ -1336,7 +1336,7 @@ function engineRunBlock(s) {
         h('div.PZ2QoL_progress', null, h('div.PZ2QoL_progressFill', { style: { width: `${pct}%` } })),
         h('div.PZ2QoL_listerStatus.clamp', { text: status, title: status }),
         notListed.slice(-2).map(r => {
-            const text = `${labelOf(r.guid)}: ${RESULT_WORDS[r.kind] || r.status}${r.detail ? ` (${t(r.detail)})` : ''}`;
+            const text = `${labelOf(r.guid)}: ${RESULT_WORDS[r.kind] || r.status}${r.detail ? ` (${reasonText(r.kind, r.detail, t)})` : ''}`;
             return h('div.PZ2QoL_runSkip', { text: `Not listed · ${text}`, title: text });
         }));
 }

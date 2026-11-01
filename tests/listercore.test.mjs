@@ -346,6 +346,22 @@ test('reasonText: the game\'s trade problems in words, and the server\'s unnamed
     assert.equal(reasonText('refused', 'Refused by the server (NotAllowed).'), 'Refused by the server (NotAllowed).');
 });
 
+test('reasonText: plain text never goes to the game\'s translate (in game: "Parse error in …")', () => {
+    const seen = [];
+    const game = s => {
+        seen.push(s);
+        return s === '[AnimalList_Problem_Infected]' ? 'Animal is infected' : `Parse error in '${s}'`;
+    };
+    const checked = 'Checked: goes with the others at the end of the run.';
+    assert.equal(reasonText('untradeable', checked, game), checked);
+    assert.equal(reasonText('refused', 'Refused by the server (NotAllowed).', game), 'Refused by the server (NotAllowed).');
+    assert.equal(reasonText('skipped', 'Not sent.', game), 'Not sent.');
+    assert.deepEqual(seen, []);
+    // a symbol the game can't parse: the text as it came
+    assert.equal(reasonText('other', '[Some_Symbol:x=1]', game), '[Some_Symbol:x=1]');
+    assert.equal(reasonText('untradeable', '[AnimalList_Problem_Infected]', game), 'Animal is infected');
+});
+
 test('deskRows: animals the game would not trade this session stay blocked, with the reason', () => {
     const rows = [A('animal_1'), A('animal_2')];
     const guids = new Map([['animal_1', 'g1'], ['animal_2', 'g2']]);
