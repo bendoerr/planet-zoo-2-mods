@@ -54,6 +54,16 @@
 - Size with `rem`, like the game does.
 - The browser harness's compat CSS leaves mod elements as `block`, so a missing `display:flex`
   shows up in tests.
+- **Colour classes clash.** `Shared.css` sets `--modifier` from colour classes written as
+  `body .whiteBrown20` (specificity 0,1,1) but the value colours as `.positive` / `.negative`
+  (0,1,0), so the background colour wins on an element that has both. `MarketPriceTag` passes
+  its `modifiers` to the labels and the icon as well as the background, so a tag given
+  `modifiers: 'colorBackground whiteBrown20'` with `labelsAndIconModifier: 'colorValue positive'`
+  draws its amount beige on beige. Game bug, History tab Transaction column (seen by the owner,
+  2026-12-01; UI source unpacked 2026-12-01 and a browser check with the game's own CSS); the
+  Market tab passes its background in `bgModifier` and is not hit. PZ2QoL `pz2qol.css` restores
+  `var(--positive)` / `var(--negative)` (the player's accessibility colours: default teal
+  `#589690`, red `#E55454`) under `.MarketAnimalListItem_container.transaction`. **offline**
 
 ## DataStore and lists
 

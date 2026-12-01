@@ -779,3 +779,13 @@
 .PZ2QoL_pickGroup > .PZ2QoL_pill { margin-left: 0.4rem; }
 .PZ2QoL_statsCol > .PZ2QoL_pickSwitch { margin-bottom: 0.1rem; }
 .PZ2QoL_pickSwitch .PZ2QoL_switchLabel { font-size: 0.78rem; }
+
+/* Game fix: History tab, Transaction column. The game gives the price tag
+   'whiteBrown20' (the tag's beige) in `modifiers`, which also reach the amount
+   and its icon; `body .whiteBrown20` outranks `.positive` / `.negative`, so the
+   amount is drawn beige on the beige tag. Restore the colour the game meant
+   (MarketAnimalListItem.js, EAnimalListColumns.Transaction). */
+.MarketAnimalListItem_container.transaction .MarketPriceTag_labels.colorValue.positive { color: var(--positive); }
+.MarketAnimalListItem_container.transaction .MarketPriceTag_labels.colorValue.negative { color: var(--negative); }
+.MarketAnimalListItem_container.transaction .MarketPriceTag_tagIcon.colorValue.positive { filter: var(--positive-filter); }
+.MarketAnimalListItem_container.transaction .MarketPriceTag_tagIcon.colorValue.negative { filter: var(--negative-filter); }
