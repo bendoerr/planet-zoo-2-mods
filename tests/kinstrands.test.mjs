@@ -1,18 +1,20 @@
 // node --test tests/kinstrands.test.mjs
 // Best strands and the Breeding goal "Push the ceiling" (kinstrands.js):
-// the young's outcome distribution, copies, carriers and the ceiling; the
-// default goal plans and culls exactly as before; the ceiling goal pairs
-// carriers and Thin out (by hand and in Auto mode) keeps them; the strand
-// bonus adds the young's copies of a best strand only while it is rare.
+// the chance of a 100% young, copies, carriers and the ceiling; the default
+// goal plans and culls exactly as before; the ceiling goal pairs for 100%
+// young, keeps the best pair and holds the animal a gene depends on (the
+// needed-strands guard), by hand and in Auto mode; the strand bonus adds the
+// young's copies of a best strand only while it is rare.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildKinModel, predictOffspring, Sex } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kincore.js';
 import { TRADE } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kinboardcore.js';
-import { planProgramme, relatedBy, youngQuality } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kinprogramme.js';
+import { perfectStateOf, planProgramme, relatedBy, youngQuality } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kinprogramme.js';
 import { cullPlan, keepValue } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kincull.js';
 import { planAutoRun, programmeOptionsFor } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kinautocore.js';
 import {
-    breedingValue, carrierKeepers, ceilingText, ceilingWaiting, copiesText, lastCarrier, outclasses, speciesStrands, usefulCopies, youngDistribution, youngImmunity, youngUpside,
+    breedingValue, carrierKeepers, ceilingText, chanceText, copiesText, lastCarrier, outclasses, perfectChance, perfectState, perfectSummary, perfectText, perfectWays,
+    speciesStrands, usefulCopies, youngImmunity,
     decodeHerdBest, encodeHerdBest, herdBest, strandEdge, strandEdgeText, strandEdgeWords, strandsFromLoci, strandTargets, youngCopies,
 } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kinstrands.js';
 import { SEEDS } from './helpers/enginedigest.mjs';
@@ -38,36 +40,93 @@ const snap = (animals, habs = ['1', '2']) => ({
 const DEST = ids => ({ bySpecies: { Lion: Object.fromEntries(ids.map(i => [i, { ok: true }])) }, habitats: [], tradeCentre: { id: '99', name: 'Trade Centre' } });
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 
-// ------------------------------------------------------------ the young
+// ------------------------------------------------- a 100% young
 
-test('youngUpside: strands (5,1) x (5,1) give Size young 10, 6, 6 and 2 twelfths', () => {
-    const p = { genes: { S: str(5) + str(1) } };
-    const pred = predictOffspring(p.genes, p.genes);
-    assert.ok(near(pred.size.mean, 6 / 12), 'the mean is the parents\' average');
-    const d = youngDistribution(p, p);
-    assert.equal(d.genes, 1);
-    assert.equal(d.total, 4);
-    assert.deepEqual([d.dist[2], d.dist[6], d.dist[10]], [1, 2, 1]);
-    // one gene: the best quarter is the best outcome
-    assert.ok(near(youngUpside(p, p), 10 / 12));
+// Gianluca and Shizu (Golden eagles, Halcyon Living Confluence, 2026-11-30):
+// the in-game Compare Mates shows Longevity 92-100, Fertility 17-100,
+// Immunity 67-100; their two young are 100/100/100/100 and 100/100/50/67.
+const GIANLUCA = { S: 'BAABAB' + 'BAABAB', L: 'BABAAB' + 'BADAAB', F: 'BABCDC' + 'CDDBAA', I: 'BBAABA' + 'AABBAB' };
+const SHIZU = { S: 'AAAABB' + 'BAABAB', L: 'BABAAB' + 'BABAAB', F: 'ACDDAA' + 'BABDDC', I: 'CCACCA' + 'DABDDC' };
+
+test('perfectWays and perfectChance: two golden eagles have a 100% young 1 time in 8', () => {
+    const m = { genes: GIANLUCA }, f = { genes: SHIZU };
+    assert.deepEqual(perfectWays(m, f), { size: 4, longevity: 2, fertility: 2, immunity: 2 });
+    assert.ok(near(perfectChance(m, f), 1 / 8));
+    assert.equal(chanceText(1 / 8), '1 in 8');
+    assert.equal(chanceText(0), 'none');
+    // two 0% Fertility parents whose strands differ everywhere: every young 100%
+    const a = { genes: Object.assign({}, GIANLUCA, { F: 'AAAAAAAAAAAA' }) }, b = { genes: Object.assign({}, SHIZU, { F: 'BBBBBBBBBBBB' }) };
+    assert.equal(perfectWays(a, b).fertility, 4);
+    // the expected young can be high with no chance at all
+    const c = { genes: Object.assign({}, SHIZU, { S: 'AAAAAZ' + 'AAAAAZ' }) };
+    assert.equal(perfectChance(m, c), 0);
+    assert.ok(youngQuality(m, c) > 0.8);
+    assert.equal(perfectChance({ genes: null }, f), null);
+    assert.equal(perfectChance({ genes: { S: GIANLUCA.S } }, f), null, 'all four genes needed');
 });
 
-test('youngUpside: the best quarter of the 256 four-gene outcomes', () => {
-    // fertility and immunity identical strands (0), Longevity (3,3) always 6, Size (5,1)
-    const c = { genes: { F: 'AAAAAAAAAAAA', I: 'AAAAAAAAAAAA', S: str(5) + str(1), L: str(3) + str(3) } };
-    const n = { genes: { F: 'AAAAAAAAAAAA', I: 'AAAAAAAAAAAA', S: str(3) + str(3), L: str(3) + str(3) } };
-    const d = youngDistribution(c, c);
-    assert.equal(d.total, 256);
-    assert.deepEqual([d.dist[8], d.dist[12], d.dist[16]], [64, 128, 64]);
-    assert.ok(near(youngQuality(c, c), 0.25));
-    // the best 64 are the young with Size 10/12: (0 + 0 + 10 + 6) / 48
-    assert.ok(near(youngUpside(c, c), 16 / 48));
-    // an equal-average pair without the spread: the best young are the average
-    assert.ok(near(youngQuality(n, n), 0.25));
-    assert.ok(near(youngUpside(n, n), 0.25));
-    // the expected young can't tell them apart; the best young can
-    assert.ok(youngUpside(c, c) > youngUpside(n, n));
-    assert.equal(youngUpside({ genes: null }, c), 0.5, 'no gene data: neutral, like youngQuality');
+// Fertility and Immunity: the males' strands differ from the females' at
+// every locus, so every young is 100% there; Size and Longevity decide
+const MF = { F: 'AAAAAABBBBBB', I: 'AAAAAABBBBBB' }, FF = { F: 'CCCCCCDDDDDD', I: 'CCCCCCDDDDDD' };
+const P = (sex, s1, s2, l1, l2) => Object.assign(G(s1, s2, l1, l2), sex === M ? MF : FF);
+const stateOf = (animals, related = null) => {
+    const model = buildKinModel(snap(animals));
+    const all = Array.from(model.animals.values());
+    const st = perfectState(all.filter(a => !a.juv), related, speciesStrands(model, 'Lion'), all);
+    return { st, model, text: perfectText(perfectSummary(st, speciesStrands(model, 'Lion').best)) };
+};
+
+test('perfectState: ready, the best pair stays; pairs the kin rule forbids do not count', () => {
+    const animals = [an('m1', M, '1', P(M, 6, 6, 6, 6)), an('m2', M, '2', P(M, 6, 0, 6, 0)), an('f1', F, '1', P(F, 6, 0, 6, 6)), an('f2', F, '2', P(F, 6, 6, 6, 6))];
+    const { st, text } = stateOf(animals);
+    // m1 x f2: every young; m1 x f1: 1 in 2 (Size); m2 x f2: 1 in 4; m2 x f1: 1 in 8
+    assert.equal(st.state, 'ready');
+    assert.equal(st.pairs, 4);
+    assert.equal(st.ready, 4);
+    assert.ok(near(st.best.p, 1) && st.best.m.id === 'm1' && st.best.f.id === 'f2');
+    assert.deepEqual(Array.from(st.keep.keys()).sort(), ['f2', 'm1']);
+    assert.match(st.keep.get('m1'), /best pair for a 100% young \(M1 × F2, 1 in 1\)/);
+    assert.deepEqual(st.hold, [], 'no holds once a pair can have a 100% young');
+    assert.match(text, /^Best chance of a 100% young: 1 in 1 \(M1 × F2\)\. 4 of 4 pairs have a chance/);
+    const rel = stateOf(animals, (m, f) => m.id === 'm1' && f.id === 'f2').st;
+    assert.ok(near(rel.best.p, 1 / 2) && rel.best.f.id === 'f1', 'the kin rule forbids m1 x f2: the next best');
+});
+
+test('perfectState: blocked; a bought female, the only one that opens Vitality, is held with her best male', () => {
+    // the males carry a 6/6 Vitality strand, the females don't
+    const herd = () => [an('m1', M, '1', P(M, 6, 2, 6, 6)), an('m2', M, '1', P(M, 6, 2, 6, 2)), an('f1', F, '1', P(F, 4, 4, 6, 6)), an('f2', F, '1', P(F, 4, 4, 6, 6))];
+    let { st, text } = stateOf(herd());
+    assert.equal(st.state, 'blocked');
+    assert.equal(st.blocks.size, 4);
+    // the two males are the first carriers: one is held, so daughters carry it
+    assert.deepEqual(st.hold.map(x => [x.m.id, x.f.id, x.gene]), [['m1', 'f1', 'size']]);
+    assert.equal(text, 'No pair can have a 100% young yet: Vitality rules out all 4 pairs. Held together: M1 × F1 (brings the 6/6 Vitality strand the pairs lack).');
+    // she has a 6/6 Vitality strand but poor Longevity: still no chance, but
+    // every pair with 100% Vitality young goes through her
+    ({ st, text } = stateOf(herd().concat([an('b', F, '', P(F, 6, 1, 3, 3))])));
+    assert.equal(st.state, 'blocked');
+    assert.equal(st.hold.length, 1);
+    assert.deepEqual([st.hold[0].m.id, st.hold[0].f.id, st.hold[0].gene], ['m1', 'b', 'size']);
+    assert.equal(st.keep.get('b'), 'held: the only female whose young can be 100% in Vitality');
+    assert.ok(st.keep.has('m1'));
+    assert.match(text, /Held together: M1 × B \(the only female whose young can be 100% in Vitality\)\.$/);
+    // once a young of hers carries a 6/6 Vitality strand, the hold ends
+    const kid = an('k', F, '1', P(F, 6, 2, 6, 6), { juv: true, age: 1, par: ['gb', 'gm1'] });
+    ({ st } = stateOf(herd().concat([an('b', F, '', P(F, 6, 1, 3, 3)), kid])));
+    assert.deepEqual(st.hold, []);
+});
+
+test('perfectState: never; then a bought 6/6 Longevity carrier is held with a 6/6 Vitality male', () => {
+    const herd = () => [an('m1', M, '1', P(M, 6, 6, 5, 5)), an('m2', M, '1', P(M, 6, 2, 5, 2)), an('f1', F, '1', P(F, 6, 6, 5, 5)), an('f2', F, '1', P(F, 6, 3, 5, 5))];
+    let { st, text } = stateOf(herd());
+    assert.equal(st.state, 'never');
+    assert.deepEqual(st.hold, []);
+    assert.equal(text, "No pair can have a 100% young: the herd's best Longevity strand is 5/6. Only a bought animal with a 6/6 strand changes that.");
+    ({ st, text } = stateOf(herd().concat([an('b', F, '', P(F, 3, 3, 6, 1))])));
+    assert.equal(st.state, 'blocked', 'the herd has a 6/6 Longevity strand now');
+    assert.equal(st.hold.length, 1);
+    assert.deepEqual([st.hold[0].m.id, st.hold[0].f.id, st.hold[0].gene], ['m1', 'b', 'longevity']);
+    assert.equal(st.keep.get('b'), 'held: brings the 6/6 Longevity strand the pairs lack');
 });
 
 // ------------------------------------------------ copies and the ceiling
@@ -161,7 +220,7 @@ test('default goal: the same programme plans and Thin out culls as with no goal 
             const plain = planProgramme(model, sp, info(), z.dest, { assignments: z.assignments, options: base });
             const avg = planProgramme(model, sp, info(), z.dest, { assignments: z.assignments, options: Object.assign({ goal: 'average' }, base) });
             assert.deepEqual(progDigest(avg), progDigest(plain), `seed ${seed} ${sp}: programme`);
-            const ceil = planProgramme(model, sp, info(), z.dest, { assignments: z.assignments, options: Object.assign({ goal: 'ceiling', ceilingWithin: 1 }, base) });
+            const ceil = planProgramme(model, sp, info(), z.dest, { assignments: z.assignments, options: Object.assign({ goal: 'ceiling' }, base) });
             if (plain && ceil && !near(plain.score, ceil.score)) differs++;
             for (const o of [{ fill: 0.85 }, { fill: 0.55, genes: 'below', oldAlways: true, young: true }]) {
                 assert.deepEqual(cullPlan(model, sp, info(), { options: Object.assign({ goal: 'average' }, o) }), cullPlan(model, sp, info(), { options: o }), `seed ${seed} ${sp}: Thin out`);
@@ -182,24 +241,24 @@ test('default goal: the tuning adds nothing, Auto mode gets the goal only when c
 
 // ------------------------------------------------- the ceiling goal
 
-test('ceiling goal: a carrier x carrier pair beats an equal-average non-carrier pair', () => {
-    // m carries the best Size strand (5,1); fc too, fn has (3,3): the same
-    // average, so the expected young are equal; only the best young differ.
-    // Fertility and immunity: the males' strands differ from the females' at
-    // every locus, so every young gets 100% there (no spread to mask Size).
-    const sexed = (sex, s1, s2) => Object.assign(G(s1, s2, 3, 3), sex === M ? { F: 'AAAAAABBBBBB', I: 'AAAAAABBBBBB' } : { F: 'CCCCCCDDDDDD', I: 'CCCCCCDDDDDD' });
+test('ceiling goal: a pair with a chance of a 100% young beats one with a better average young', () => {
+    // fc: one 6/6 Size and Longevity strand each (1 in 4 with m); fn: 5/6
+    // strands only (none), but the better expected young
     for (const order of [['fc', 'fn'], ['fn', 'fc']]) {
-        const genes = { fc: sexed(F, 5, 1), fn: sexed(F, 3, 3) };
-        const animals = [an('m', M, '1', sexed(M, 5, 1))].concat(order.map(id => an(id, F, '', genes[id])));
+        const genes = { fc: P(F, 6, 0, 6, 0), fn: P(F, 5, 5, 5, 5) };
+        const animals = [an('m', M, '1', P(M, 6, 6, 6, 6))].concat(order.map(id => an(id, F, '', genes[id])));
         const model = buildKinModel(snap(animals, ['1']));
         const [m, fc, fn] = ['m', 'fc', 'fn'].map(id => model.animals.get(id));
-        assert.ok(near(youngQuality(m, fc), youngQuality(m, fn)));
-        // best young: (12 + 12 + 10 + 6) / 48 against (12 + 12 + 8 + 6) / 48
-        assert.ok(near(youngUpside(m, fc), 40 / 48) && near(youngUpside(m, fn), 38 / 48));
-        const plan = planProgramme(model, 'Lion', { mating: 'monogamy', social: { max: 2 } }, DEST(['1']), { options: { moveCost: 0, outsiderCost: 0, goal: 'ceiling', ceilingWithin: 1 } });
-        const to = new Map(plan.moves.map(x => [x.id, x.to]));
-        assert.equal(to.get('fc'), '1', `order ${order}: the carrier joins the carrier`);
-        assert.ok(!to.has('fn') || to.get('fn') !== '1', `order ${order}: the non-carrier stays out`);
+        assert.ok(youngQuality(m, fn) > youngQuality(m, fc));
+        assert.ok(near(perfectChance(m, fc), 1 / 4) && perfectChance(m, fn) === 0);
+        const plan = goal => planProgramme(model, 'Lion', { mating: 'monogamy', social: { max: 2 } }, DEST(['1']), { options: { moveCost: 0, outsiderCost: 0, goal } });
+        const avg = new Map(plan('average').moves.map(x => [x.id, x.to]));
+        assert.equal(avg.get('fn'), '1', `order ${order}: the average young picks fn`);
+        const ceil = plan('ceiling');
+        const to = new Map(ceil.moves.map(x => [x.id, x.to]));
+        assert.equal(to.get('fc'), '1', `order ${order}: Push the ceiling picks fc`);
+        assert.equal(ceil.perfect.state, 'ready');
+        assert.ok(near(ceil.perfect.best.p, 1 / 4));
     }
 });
 
@@ -216,7 +275,7 @@ test('Thin out, ceiling goal: the last carriers of a best strand stay, one of ea
     const plain = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1 } });
     const out = new Set(plain.moves.map(x => x.id));
     assert.ok(out.has('ma') && out.has('fa'), `the default sends the carriers away (${Array.from(out)})`);
-    const ceil = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling', ceilingWithin: 1 } });
+    const ceil = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling' } });
     const gone = new Set(ceil.moves.map(x => x.id));
     // the carriers, the breeding core (mb, fb, fc) and the Longevity
     // keepers stay: only fd can leave, so the habitat stays one over
@@ -226,27 +285,28 @@ test('Thin out, ceiling goal: the last carriers of a best strand stay, one of ea
     const keep = ceil.habitats[0].keep.find(x => x.id === 'ma');
     assert.match(keep.why, /best Vitality strand/);
     // the player's own choice still wins
-    const hand = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling', ceilingWithin: 1, cullIds: new Set(['ma']) } });
+    const hand = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling', cullIds: new Set(['ma']) } });
     assert.ok(hand.moves.some(x => x.id === 'ma' && x.reason === 'your choice'));
 });
 
-test('Thin out, ceiling goal: no best strand goes first, then the outclassed', () => {
-    // m1 and f1 hold two copies of both best strands (5/6); f2 one of each
-    // and a poor fertility grade; f3 neither, with better own grades
-    const animals = () => [
-        an('m1', M, '1', G(5, 5, 5, 5)), an('f1', F, '1', G(5, 5, 5, 5)), an('f4', F, '1', G(5, 5, 5, 5)),
-        an('f2', F, '1', G(5, 0, 5, 0, 3, 6)), an('f3', F, '1', G(4, 4, 4, 4)),
-    ];
-    const model = buildKinModel(snap(animals(), ['1']));
-    const plain = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1 } });
-    assert.deepEqual(plain.moves.map(x => x.id), ['f2'], 'the default: the weakest own grades');
-    const ceil = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling', ceilingWithin: 1 } });
-    assert.deepEqual(ceil.moves.map(x => x.id), ['f3'], 'no copy of either best strand goes first');
-    assert.equal(ceil.moves[0].reason, 'carries neither best strand (V0 L0)');
-    // room for 3: the outclassed one goes too
-    const tight = cullPlan(model, 'Lion', { social: { max: 3 }, mating: 'polygyny' }, { options: { fill: 1, goal: 'ceiling', ceilingWithin: 1 } });
-    assert.deepEqual(tight.moves.map(x => x.id).sort(), ['f2', 'f3']);
-    assert.equal(tight.moves.find(x => x.id === 'f2').reason, 'outclassed by F1 (V2 L2 vs V1 L1)');
+test('Thin out, ceiling goal: the best pair for a 100% young stays; otherwise it culls by own grades', () => {
+    // room for 3. m1 x f1 can have a 100% young (1 in 4), though f1 has the
+    // poorest own grades; f2 carries both 6/6 strands twice but her
+    // Fertility strands never differ from m1's at every locus; f3 has none
+    const f2 = Object.assign(P(F, 6, 6, 6, 6), { F: 'ABABAB' + 'BABABA' });
+    const animals = [an('m1', M, '1', P(M, 6, 6, 6, 6)), an('f1', F, '1', P(F, 6, 0, 6, 0)), an('f2', F, '1', f2), an('f3', F, '1', P(F, 5, 5, 5, 5))];
+    const model = buildKinModel(snap(animals, ['1']));
+    const INFO = { social: { max: 3 }, mating: 'polygyny' };
+    const plain = cullPlan(model, 'Lion', INFO, { options: { fill: 1 } });
+    assert.deepEqual(plain.moves.map(x => x.id), ['f1'], 'the default: the poorest own grades');
+    const ceil = cullPlan(model, 'Lion', INFO, { options: { fill: 1, goal: 'ceiling' } });
+    assert.ok(!ceil.moves.some(x => x.id === 'f1'), JSON.stringify(ceil.moves));
+    assert.match(ceil.habitats[0].keep.find(x => x.id === 'f1').why, /best pair for a 100% young \(M1 × F1, 1 in 4\)/);
+    assert.equal(ceil.strands.perfect.state, 'ready');
+    // no pair with a chance: the same as the default (the carriers stay)
+    const none = [an('m1', M, '1', G(3, 3, 3, 3)), an('f1', F, '1', G(2, 2, 2, 2)), an('f2', F, '1', G(3, 3, 3, 3)), an('f3', F, '1', G(3, 3, 3, 3))];
+    const nm = buildKinModel(snap(none, ['1']));
+    assert.deepEqual(cullPlan(nm, 'Lion', INFO, { options: { fill: 1, goal: 'ceiling' } }).moves.map(x => x.id), cullPlan(nm, 'Lion', INFO, { options: { fill: 1 } }).moves.map(x => x.id));
 });
 
 // Auto mode: one habitat. C holds the only best Size strand but lives with
@@ -280,41 +340,46 @@ test('Auto mode, ceiling goal: the carrier guard holds against the programme and
     assert.ok(off.thin && !off.thin.strands, 'the default goal reaches Thin out too');
 });
 
-// ------------------------------------------- the ceiling goal waits
+// ------------------------------------------- the needed-strands guard
 
-test('ceiling goal: far below the ceiling it waits and breeds for the average young', () => {
-    // herd mean 83%, ceiling 91% (best V and L 5/6): 8 points below
-    const animals = () => [
-        an('m1', M, '1', G(5, 5, 5, 5)), an('f1', F, '1', G(5, 5, 5, 5)), an('f4', F, '1', G(5, 5, 5, 5)),
-        an('f2', F, '1', G(5, 0, 5, 0, 3, 6)), an('f3', F, '1', G(4, 4, 4, 4)),
-    ];
-    const model = buildKinModel(snap(animals(), ['1']));
-    const st = speciesStrands(model, 'Lion');
-    assert.ok(near(st.mean, (3 * 11 / 12 + (0.5 + 1 + 5 / 12 + 5 / 12) / 4 * 1 + 10 / 12) / 5));
-    assert.equal(ceilingWaiting(st), true);
-    assert.equal(ceilingWaiting(st, 0.1), false, 'within 10 points it acts');
-    // Thin out: by the animals' own genes, as the default (the carriers stay)
-    const wait = cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling' } });
-    assert.equal(wait.strands.waiting, true);
-    assert.deepEqual(wait.moves.map(x => x.id), cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1 } }).moves.map(x => x.id));
-    assert.deepEqual(cullPlan(model, 'Lion', GUARD_INFO, { options: { fill: 1, goal: 'ceiling', ceilingWithin: 0.1 } }).moves.map(x => x.id), ['f3']);
+// the bought female b (waiting at the trade centre) is the only female that
+// opens Vitality: m1 x b; two habitats, a pair each
+const neededZoo = () => [
+    an('m1', M, '1', P(M, 6, 2, 6, 6)), an('f1', F, '1', P(F, 4, 4, 6, 6)),
+    an('m2', M, '2', P(M, 6, 2, 6, 2)), an('f2', F, '2', P(F, 4, 4, 6, 6)),
+    an('b', F, '', P(F, 6, 1, 3, 3)),
+];
+
+test('ceiling goal: the programme places the held pair together', () => {
+    const model = buildKinModel(snap(neededZoo()));
+    const INFO = { mating: 'monogamy', social: { max: 2 } };
+    const plan = goal => planProgramme(model, 'Lion', INFO, DEST(['1', '2']), { options: { moveCost: 0, outsiderCost: 0, goal } });
+    const place = (p, id) => (new Map(p.moves.map(x => [x.id, x.to])).get(id) || model.animals.get(id).hab || TRADE);
+    const avg = plan('average');
+    assert.notEqual(place(avg, 'b'), place(avg, 'm1'), `the average young leaves her out: ${JSON.stringify(avg.moves)}`);
+    const ceil = plan('ceiling');
+    assert.equal(place(ceil, 'b'), place(ceil, 'm1'), `held together: ${JSON.stringify(ceil.moves)}`);
+    assert.equal(ceil.perfect.state, 'blocked');
+    assert.deepEqual(ceil.perfect.hold.map(x => [x.mName, x.fName, x.gene]), [['M1', 'B', 'size']]);
+    // Thin out and Auto mode see the same state
+    const st = perfectStateOf(model, 'Lion', INFO, { goal: 'ceiling' });
+    assert.deepEqual(st.hold.map(x => [x.m.id, x.f.id]), [['m1', 'b']]);
 });
 
-test('ceiling goal: the programme waits too, with the same plan as the average young', () => {
-    const sexed = (sex, s1, s2) => Object.assign(G(s1, s2, 3, 3), sex === M ? { F: 'AAAAAABBBBBB', I: 'AAAAAABBBBBB' } : { F: 'CCCCCCDDDDDD', I: 'CCCCCCDDDDDD' });
-    const animals = [an('m', M, '1', sexed(M, 5, 1)), an('fc', F, '', sexed(F, 5, 1)), an('fn', F, '', sexed(F, 3, 3))];
-    const model = buildKinModel(snap(animals, ['1']));
-    const opts = extra => ({ options: Object.assign({ moveCost: 0, outsiderCost: 0 }, extra) });
-    const INFO = { mating: 'monogamy', social: { max: 2 } };
-    const avg = planProgramme(model, 'Lion', INFO, DEST(['1']), opts({}));
-    const wait = planProgramme(model, 'Lion', INFO, DEST(['1']), opts({ goal: 'ceiling' }));
-    // mean 75%, ceiling 83%
-    assert.ok(wait.ceilingWait && near(wait.ceilingWait.mean, 0.75) && near(wait.ceilingWait.ceiling, 40 / 48), JSON.stringify(wait.ceilingWait));
-    assert.deepEqual(wait.moves, avg.moves);
-    assert.ok(near(wait.score, avg.score));
-    const act = planProgramme(model, 'Lion', INFO, DEST(['1']), opts({ goal: 'ceiling', ceilingWithin: 0.1 }));
-    assert.equal(act.ceilingWait, undefined);
-    assert.equal(new Map(act.moves.map(x => [x.id, x.to])).get('fc'), '1');
+test('Auto mode, ceiling goal: a bought female the herd needs is not sent away (no hands off)', () => {
+    // the player put b in habitat 1 (room for 3 adults); her own grades are
+    // the poorest, so the default sends her to the trade centre
+    const zoo = () => [an('m1', M, '1', P(M, 6, 2, 6, 6)), an('f1', F, '1', P(F, 4, 4, 6, 6)), an('f2', F, '1', P(F, 4, 4, 6, 6)), an('b', F, '1', P(F, 6, 1, 3, 3))];
+    const INFO = { social: { min: 2, max: 3 }, mating: 'polygyny', fertilityAges: { maturity: 3, infertility: 15 } };
+    const run = tune => planAutoRun({
+        model: buildKinModel(snap(zoo(), ['1'])), species: 'Lion', info: INFO, destinations: DEST(['1']), assignments: null,
+        settings: { thin: true }, view: {}, tradeFree: null, tune,
+    });
+    const plain = run(null);
+    assert.ok(plain.moves.some(m => m.id === 'b' && m.to === TRADE), `the default sends her away: ${JSON.stringify(plain.moves)}`);
+    const ceil = run({ goal: 'ceiling' });
+    assert.ok(!ceil.moves.some(m => m.id === 'b' && m.to === TRADE), `she stays: ${JSON.stringify(ceil.moves)}`);
+    assert.ok(ceil.programme && ceil.programme.perfect && ceil.programme.perfect.hold.length === 1, JSON.stringify(ceil.programme && ceil.programme.perfect));
 });
 
 // ------------------------------------------- who counts as related

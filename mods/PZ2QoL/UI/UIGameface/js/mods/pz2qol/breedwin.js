@@ -34,7 +34,7 @@ import {
     estimateSeconds, getOptimiser, latestDeepResult, msPerStartFor, onDeep, onOptimiser, setOptimiser, startDeep, stopDeep,
 } from '/js/mods/pz2qol/kinprogdeep.js';
 import { PROGRAMME_TUNING, TUNE_PREF, applyTuning, tuningChoice, tuningCount, tuningGoal, tuningKey } from '/js/mods/pz2qol/kinprogtune.js';
-import { ceilingText, copiesText, speciesStrands } from '/js/mods/pz2qol/kinstrands.js';
+import { ceilingText, copiesText, perfectText, speciesStrands } from '/js/mods/pz2qol/kinstrands.js';
 import { getAssignments, onAssignments, toggleAssignment, assignmentStorage } from '/js/mods/pz2qol/kinassign.js';
 import { getStorageCounts, onStorageCounts, requestStorageCounts } from '/js/mods/pz2qol/tradejump.js';
 import { fetchRow } from '/js/mods/pz2qol/storagefetch.js';
@@ -1032,12 +1032,8 @@ function programmeEl(model) {
         }));
     }
     if (tuningGoal(getPref(TUNE_PREF)) === 'ceiling') {
-        // the goal waits while the herd is far below its ceiling (kinstrands.js ceilingWaiting)
-        const w = r.ceilingWait;
-        const pc = v => `${Math.floor(v * 100 + 1e-9)}%`;
-        wrap.appendChild(h('div.PZ2QoL_bwHint', { text: w
-            ? `Push the ceiling waits: herd ${pc(w.mean)}, ceiling ${pc(w.ceiling)}. Until the herd is within 5 points it breeds for the average young; the best-strand carriers stay.`
-            : 'Push the ceiling needs Thin out on, or the poorer young stay.' }));
+        // the species' state for the most 100% young (kinstrands.js perfectText)
+        wrap.appendChild(h('div.PZ2QoL_bwHint.PZ2QoL_bwPerfect', { text: perfectText(r.perfect) || 'Push the ceiling: no pair with gene data yet.' }));
     }
     const plan = runnableMoves(model, r.moves);
     const box = scrollBox('moves');

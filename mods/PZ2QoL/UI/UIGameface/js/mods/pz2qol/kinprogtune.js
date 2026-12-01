@@ -12,11 +12,10 @@ export const TUNE_PREF = 'progTune';
 // choice has id 'default' and no patch.
 export const PROGRAMME_TUNING = Object.freeze([
     {
-        // kinstrands.js: pairing can't raise the herd's average Vitality and
-        // Longevity, only stacking the best strands can; Thin out then culls
-        // by the strands an animal passes on
+        // kinstrands.js perfectState: the most young that are 100% in all
+        // four genes (what sells near the top, the owner 2026-11-30)
         key: 'goal', group: 'Goal', label: 'Breeding goal',
-        help: 'Push the ceiling pairs carriers of the best Vitality and Longevity strands once a herd is within 5 points of its ceiling (until then it breeds for the average young); it needs Thin out on, or the poorer young stay.',
+        help: 'Push the ceiling breeds for the most young that are 100% in all four genes: a pair scores its expected young plus its chance of a 100% young, and the best pairs stay. An animal that brings a strand the pairs lack (a bought 6/6 Vitality carrier, say) is held with a mate until its young carry it. Where no pair can have a 100% young it breeds for the average young.',
         choices: [
             { id: 'default', label: 'Average young' },
             { id: 'ceiling', label: 'Push the ceiling', value: { goal: 'ceiling' } },

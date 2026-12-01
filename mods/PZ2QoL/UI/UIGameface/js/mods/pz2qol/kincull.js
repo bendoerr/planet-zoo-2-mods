@@ -44,15 +44,13 @@
 // male and the best fertile females of each habitat (a breeding core), and
 // the species' best genes overall (`keepBest` per sex).
 //
-// Goal 'ceiling' (the Breeding goal "Push the ceiling", kinstrands.js): the
-// last two carriers of each best strand stay (one of each sex where
-// possible). Once the herd's mean is within ceilingWithin of its ceiling
-// (it waits until then, culling as for the average young), the genes part is
-// the animal's breeding value (its better Size and Longevity strands, its
-// Fertility grade, the Immunity of its young with the herd), not its own
-// average; and when a habitat is over its room, grown animals with no copy
-// of either best strand go first, then breeders outclassed by a fertile
-// animal of their sex with more copies, then the rest by keep value.
+// Goal 'ceiling' (the Breeding goal "Push the ceiling": the most 100% young,
+// kinstrands.js perfectState): culls as for the average young, but these
+// stay: the last two carriers of each best strand (one of each sex where
+// possible), the animals of the pairs with the best chance of a 100% young,
+// and the pairs the needed-strands guard holds. (Culling by what an animal
+// passes on, 2026-10-21 to 2026-11-30, lowered the herd's mean in a
+// simulation of the owner's herds and never ran in game: it waited.)
 //
 // Who counts as related (kinRule, kinprogramme.js relatedBy) follows the
 // programme's rule.
@@ -84,8 +82,8 @@
 // strand stays (any goal).
 import { ownGrades, fertilityText, Sex } from './kincore.js';
 import { TRADE } from './kinboardcore.js';
-import { habitatCapacity, estimateSpacePerAdult, groupRule, packLeaderOf, ratioKey, relatedBy, youngByHabitat } from './kinprogramme.js';
-import { breedingValue, carrierKeepers, ceilingWaiting, copiesText, lastCarrier, outclasses, speciesStrands, usefulCopies } from './kinstrands.js';
+import { habitatCapacity, estimateSpacePerAdult, groupRule, packLeaderOf, perfectStateOf, ratioKey, relatedBy, youngByHabitat } from './kinprogramme.js';
+import { carrierKeepers, lastCarrier, perfectSummary, speciesStrands } from './kinstrands.js';
 
 export const FILL_STEPS = Object.freeze([
     { id: 'core', label: 'Core only', fill: 0 },
@@ -118,7 +116,7 @@ export const CULL_DEFAULTS = Object.freeze({
     cullIds: null,          // Set: the player said send away
     ratio: 'auto',          // the group make-up (the breeding programme's RATIO_CHOICES)
     goal: 'average',        // the Breeding goal (kinprogtune.js tuningCull): 'average' | 'ceiling'
-    ceilingWithin: 0.05,    // 'ceiling' waits while the herd is more than this below its ceiling
+    useTradeCentre: true,   // 'ceiling': breeders waiting at the trade centre count for the pairs (as the programme's)
     kinRule: 'pedigree',    // who counts as related (kinprogramme.js relatedBy): 'pedigree' | 'genes'
     kinFloor: 0.5,
     pairs: 'normal',        // splitting a bonded pair (PAIR_STEPS id; kinprogtune.js tuningCull)
@@ -188,7 +186,7 @@ export function fertilityGene(a) {
 const pct = v => Math.round(v * 100);
 
 // Species-wide gene rules: a => reason or null. score: the goal's gene
-// measure (geneScore, or breedingValue for 'ceiling').
+// measure (geneScore).
 function geneRules(adults, opts, score = geneScore) {
     const level = Math.max(0, GENE_STEPS.findIndex(x => x.id === opts.genes));
     const known = adults.map(a => score(a)).filter(v => v != null);
@@ -247,7 +245,7 @@ export function bondedMate(a, group, monogamous = false) {
 
 // { value, gene, fert, relatives, pair (the mate's part) }. males: breeding males the
 // habitat keeps (maleRoom); without it a polygynous species keeps one.
-// score: the genes part (geneScore; breedingValue for the 'ceiling' goal);
+// score: the genes part (geneScore);
 // kin: who counts as related ({ kinRule, kinFloor }, null: the family tree);
 // mate: its monogamous mate here (bondedMate), worth pairBonus (PAIR_STEPS);
 // pack: only the leaders mate, so relatives don't count.
@@ -293,19 +291,13 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
     const opts = Object.assign({}, CULL_DEFAULTS, options);
     if (!model || !species) return null;
     const ceilingGoal = opts.goal === 'ceiling';
-    // 'ceiling': the species' best strands; their last two carriers stay
+    // 'ceiling': the species' best strands (their last two carriers stay),
+    // and its state for the most 100% young (the best pairs and the held
+    // ones stay)
     const strands = ceilingGoal ? speciesStrands(model, species, info) : null;
-    // the goal waits while the herd is far below its ceiling: Thin out then
-    // keeps by the animals' own genes, as for the average young (the
-    // carriers still stay)
-    const waiting = ceilingGoal && ceilingWaiting(strands, opts.ceilingWithin);
-    const ceiling = ceilingGoal && !waiting;
-    // the genes part: the animal's own grades, or what it passes on
-    const bvCache = new Map();
-    const score = ceiling ? a => {
-        if (!bvCache.has(a.id)) bvCache.set(a.id, breedingValue(a, strands));
-        return bvCache.get(a.id);
-    } : geneScore;
+    const perfect = ceilingGoal ? perfectStateOf(model, species, info, { kinRule: opts.kinRule, kinFloor: opts.kinFloor, useTradeCentre: opts.useTradeCentre }) : null;
+    // the genes part: the animal's own grades
+    const score = geneScore;
     const keepIds = opts.keepIds instanceof Set ? opts.keepIds : new Set(opts.keepIds || []);
     const cullIds = opts.cullIds instanceof Set ? opts.cullIds : new Set(opts.cullIds || []);
     const rule = groupRule(info, opts.ratio);
@@ -328,23 +320,13 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
         const w = poorWhy(a);
         if (w) poor.set(a.id, w);
     }
+    // what stays for the goal: id -> why (the carriers, then the pairs)
     const carriers = ceilingGoal ? carrierKeepers(strands, inHabitats, breedsNow) : new Map();
+    if (perfect) for (const [id, why] of perfect.keep) if (!carriers.has(id)) carriers.set(id, why);
     // over the game's most per sex only a strand's last carrier must stay:
     // another carrier keeps it in the zoo (sentForLimit: the ones sent so far)
     const sentForLimit = new Set();
     const lastOne = a => ceilingGoal && !!lastCarrier(strands, a, inHabitats.filter(b => !sentForLimit.has(b.id)));
-    // ... and who goes first from a habitat over its room: no copy of either
-    // best strand (tier 0), a breeder outclassed by a fertile animal of its
-    // sex with more copies (tier 1), the rest (2)
-    const breedingNow = ceiling ? inHabitats.filter(breedsNow) : [];
-    const strandRank = a => {
-        const c = ceiling && !a.juv ? usefulCopies(strands, a) : null;
-        if (!c || c.S == null || c.L == null) return { tier: 2, why: '' };
-        if (!c.S && !c.L) return { tier: 0, why: `carries neither best strand (${copiesText(c)})` };
-        if (!breedsNow(a)) return { tier: 2, why: '' };
-        const by = breedingNow.find(b => b !== a && b.sex === a.sex && outclasses(usefulCopies(strands, b), c));
-        return by ? { tier: 1, why: `outclassed by ${by.name} (${copiesText(usefulCopies(strands, by))} vs ${copiesText(c)})` } : { tier: 2, why: '' };
-    };
     // the species' best genes, per sex: never sent away. Poor genes don't
     // count, unless every breeder of that sex has them (then the best of
     // them stays, so the species can still breed)
@@ -582,9 +564,7 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
             }
             if (stuck.length) overLimit.push({ hab, sex, limit, ids: stuck });
         }
-        const rank = new Map(ceiling ? scored.map(x => [x.a.id, strandRank(x.a)]) : []);
-        const candidates = scored.filter(x => !fixed(x.a) && !why.has(x.a.id))
-            .sort(ceiling ? (x, y) => rank.get(x.a.id).tier - rank.get(y.a.id).tier || x.k.value - y.k.value : (x, y) => x.k.value - y.k.value);
+        const candidates = scored.filter(x => !fixed(x.a) && !why.has(x.a.id)).sort((x, y) => x.k.value - y.k.value);
         // High and Never: the unpaired go first (the order holds within each)
         if (pairStep.last) {
             const bonded = new Set(candidates.filter(x => mateHere(x.a)).map(x => x.a.id));
@@ -608,8 +588,8 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
             // the herd's order: can't breed, beyond the make-up, then own grades
             const tierOf = a => (fertilityValue(a) === 0 ? 0 : a.sex === Sex.Male && breedsNow(a) && maleRankOf(a) >= males ? 1 : 2);
             const part = { hab, over, target, room, capacity, finish, why, pairHeld, mateHere, fixed, floor: Math.min(target, Math.max(coreM + coreF, socialMin)) };
-            part.reason = x => cullReason(x.a, x.k, group, rule, Math.max(0, maleRankOf(x.a)), males, ceiling ? rank.get(x.a.id).why : '', score);
-            part.candidates = candidates.filter(x => !x.a.juv).map(x => ({ x, part, bonded: !!(pairStep.last && mateHere(x.a)), strand: ceiling ? rank.get(x.a.id).tier : 2, tier: tierOf(x.a), gene: (score(x.a) ?? 0.5) + x.k.pair }));
+            part.reason = x => cullReason(x.a, x.k, group, rule, Math.max(0, maleRankOf(x.a)), males, '', score);
+            part.candidates = candidates.filter(x => !x.a.juv).map(x => ({ x, part, bonded: !!(pairStep.last && mateHere(x.a)), strand: 2, tier: tierOf(x.a), gene: (score(x.a) ?? 0.5) + x.k.pair }));
             herdParts.push(part);
             continue;
         }
@@ -621,7 +601,7 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
             // left by the fill level is for the young
             if (x.a.juv) continue;
             if (!(over > 0 || (opts.oldAlways && oldOne))) continue;
-            const reason = () => cullReason(x.a, x.k, group, rule, Math.max(0, maleRankOf(x.a)), males, ceiling ? rank.get(x.a.id).why : '', score);
+            const reason = () => cullReason(x.a, x.k, group, rule, Math.max(0, maleRankOf(x.a)), males, '', score);
             const m = together ? mateHere(x.a) : null;
             if (m) {
                 // Never: the two go together, and only to get the habitat 2
@@ -665,8 +645,8 @@ export function cullPlan(model, species, info = {}, { options = {} } = {}) {
     };
     // herd: the habitats' targets together, and the adults that stay
     if (herd) out.herd = { target: herdParts.reduce((s, p) => s + p.target, 0), kept: herdParts.reduce((s, p) => s + p.target + p.over, 0) };
-    // 'ceiling': the best strands, the ceiling, the carriers kept for them,
-    // the herd's mean and whether the goal waits
-    if (ceilingGoal) out.strands = { best: strands.best, ceiling: strands.ceiling, keep: Array.from(carriers.keys()), mean: strands.mean, waiting };
+    // 'ceiling': the best strands, the ceiling, the animals kept for the goal,
+    // the herd's mean and the species' state (kinstrands.js perfectSummary)
+    if (ceilingGoal) out.strands = { best: strands.best, ceiling: strands.ceiling, keep: Array.from(carriers.keys()), mean: strands.mean, perfect: perfectSummary(perfect, strands.best) };
     return out;
 }

@@ -5,7 +5,8 @@ installed). Build 1 (frictions) is on in Auto mode; Build 2 (strand bonus) is bu
 3 is an opt-in experiment, "Market picks", off. Owner's goal: "the best freaking auto breeder on the
 market": Auto mode should set herds up better than the player, without hands-off marks. Results:
 section 14. Sections 2–13 are the research of 2026-10-28; where the measurements overturned them,
-they say so and point to 14.
+they say so and point to 14. **2026-11-30: Push the ceiling redesigned for the most 100% young
+(section 15).**
 
 ## 1. Bottom line
 
@@ -716,3 +717,62 @@ expected young ≥ −0.2, litters not down more than 1 in 25 years. Wild dogs:
 Not met. A new leader pair costs litters: about 9 fewer dogs to sell in 25 years against 1–2 fewer
 sent too old. Leaders stay until they stop breeding (`leaderBlockers`). The JS test "Thin out sends
 no leader" fails with the change, by design.
+
+## 15. Push the ceiling redesigned: the most 100% young (2026-11-30)
+
+15.1. Bottom line. The owner breeds for young that are 100% in all four genes: they sell far above
+90% ones, and near the top the average young does not matter ("I care about making the most
+100%", 2026-11-30). The old goal waited until a herd was within 5 points of a ceiling that counts
+Fertility and Immunity at 100% (4.3); no herd got there, so it bred for the average young. Push the
+ceiling now ranks pairs by their chance of a 100% young. Simulated on the owner's gazelles: **2.6×
+the 100% young** (19.5 → 50.9 in 25 years) for −1.3 herd points at year 15 and −0.4 at year 25.
+
+15.2. The chance. Per gene a pair has 4 equally likely strand combinations, and genes are drawn
+independently (565 trios), so the chance of a 100% young = the product over the genes of
+(combinations at 100%) / 4. Vitality and Longevity need two 6/6 strands, Fertility and Immunity two
+strands that differ at all six loci. Matches the game's Compare Mates on two golden eagles
+(Gianluca × Shizu, Halcyon Living Confluence: 4, 2, 2 and 2 of 4 = 1 in 8; one of their two young is
+100/100/100/100, with no mutation). Mutation spoils about 1 in 5 would-be-perfect young.
+
+15.3. What the goal does, per species and plan (`kinstrands.js` `perfectState`):
+
+| State | When | Pairing | Kept (Thin out, Auto mode) |
+|---|---|---|---|
+| Ready | A pair can have a 100% young | (young + 2 × chance) × conception × breeding years | The best pair |
+| Blocked | None can; the herd has 6/6 Vitality and Longevity strands | Average young; a held pair first (`holdBonus`) | The carriers; the held pair |
+| Never | Best Vitality or Longevity strand below 6/6 | Average young; a held pair first | The carriers; the held pair |
+
+Needed-strands guard (blocked, never): the one animal of a sex through which a gene can be 100%
+(a door), or one of the first one or two carriers of a 6/6 strand no pair can use, is held with its
+best mate until a young of it carries the strand. Never for an animal without breeders of its own
+sex beside it. Thin out otherwise culls by own grades.
+
+15.4. Results: 12 paired seeds, 25 years, the owner's settings (Best genetics; Thin out Strict for
+dogs, Balanced for the others), against `6efe7e8`. Simulator `sim.mjs` (Helix cache
+`pz2qol-backup\sim-2026-11-30`), new: a gazelle harem from `animals.fdb` (conception 0.3 a quarter
+assumed, not measured), 100% young counted.
+
+| Herd | 100% young born | Herd y15 / y25 | Fertility / Immunity y25 | Litters (25 y) |
+|---|---|---|---|---|
+| Thomson's gazelle, weight 2 (built) | 19.5 → 50.9 (+31.4 ± 4.1); sold 10.1 → 25.1 | −1.3 ± 0.5 / −0.4 ± 0.6 | −1.2 / −3.2 | −12.5 ± 4.5 of 702 |
+| Gazelle, weight 0.5 | +17.8 ± 4.9 | −1.6 / −0.5 | −2.1 / −2.3 | −17.4 |
+| Gazelle, weight 1 | +29.2 ± 4.8 | −2.0 / −0.8 | −1.7 / −3.9 | −19.6 |
+| Gazelle, weight 10 | +30.2 ± 2.9 | −2.1 / −2.3 | −5.6 / −6.3 | −27.5 |
+| Wild dog (weight 1) | 0.2 → 0.2 | −0.9 ± 1.0 / +1.4 ± 1.3 | +1.9 / +3.6 | +1.9 ± 2.0 |
+| Dogs started blocked (no 6/6 Vitality) + a bought 6/6 Vitality female (weight 1) | 0 → 0 | −0.3 ± 1.0 / −0.5 ± 0.9 | −1.4 / −1.8 | −1.4 ± 1.3 |
+| Leopard (weight 1) | 0.7 → 0.7 | void: 9 of 12 herds die out in both | | +0.1 |
+
+15.5. The bought female (blocked dogs): her litters 0.7 → 1.4, her young carrying the 6/6 strand
+1.4 → 2.8; a pair is held in 26% of runs. She leaves once a young of hers carries the strand (by
+design), in every seed on both builds.
+
+15.6. Criteria (design 7.2, notes `2026-11-30_pz2qol-perfect-young-design.md`): more 100% young
+**met** (gazelles); herd not down more than 1 **met at year 25, not at year 15** (−1.3); litters
+not lower **not met** (−1.8%); no herd lost **met**. Kept: the owner's goal is the 100% young.
+
+15.7. Finding: the owner's wild dogs read Ready at 1 in 128 (Berko × Anele), so the guard for
+blocked herds does not apply there; a bought dog that can make no 100% young with anyone is judged
+by its own genes, as before.
+
+15.8. Not done: market marks for animals that raise the chance of a 100% young (design 3); the
+browser harness (not runnable here); the in-game check.

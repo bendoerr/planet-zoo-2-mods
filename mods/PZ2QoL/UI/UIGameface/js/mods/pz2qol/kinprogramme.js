@@ -7,10 +7,11 @@
 //     formula) x the chance of conception (the game's own probability, by
 //     fertility grade) x how long the pair can breed (fertile years left of
 //     the one that ages out first; old or infertile animals are not
-//     breeders). With the goal 'ceiling' the pair's best young instead of
-//     its expected young (kinstrands.js youngUpside): the expected Size and
-//     Longevity are always the parents' average, so only pairs that can
-//     stack the best strands raise them. With the strand bonus (strandBonus,
+//     breeders). With the goal 'ceiling' the young plus perfectWeight x the
+//     chance of a 100% young (kinstrands.js perfectChance; what sells near
+//     the top, the owner 2026-11-30), and a held pair of the needed-strands
+//     guard (kinstrands.js perfectState) gets holdBonus, so it is placed
+//     together. With the strand bonus (strandBonus,
 //     Auto mode) the young plus its expected copies of the herd's best Size
 //     and Longevity strands while they are rare (kinstrands.js strandTargets)
 //   - relatives living together: a related, fertile male-female pair in one
@@ -119,15 +120,21 @@ export function programmeLogData(r) {
 // (tests/kinprogramme.test.mjs).
 import { predictOffspring, Sex, fertileNow, ownGrades, relationWord } from './kincore.js';
 import { TRADE, normalizeAssignments, assignedHabitatsOf, habitatAllowedFor } from './kinboardcore.js';
-import { ceilingWaiting, speciesStrands, strandTargets, youngCopies, youngUpside } from './kinstrands.js';
+import { perfectChance, perfectState, perfectSummary, speciesStrands, strandTargets, youngCopies } from './kinstrands.js';
 
 export const PROGRAMME_DEFAULTS = Object.freeze({
     // the breeding goal (kinprogtune.js "Breeding goal"): 'average' pairs for
-    // the best expected young, 'ceiling' for the best young a pair can have
+    // the best expected young, 'ceiling' for the most 100% young
     goal: 'average',
-    // 'ceiling' waits (plans as 'average') while the herd's mean is more than
-    // this below its ceiling (0..1; kinstrands.js ceilingWaiting)
-    ceilingWithin: 0.05,
+    // 'ceiling': a 100% young is worth this much expected young (0..1 units):
+    // a pair's young + perfectWeight x its chance of a 100% young. 2: in a
+    // simulation of the owner's gazelles (12 paired seeds, 25 years,
+    // 2026-11-30) 0.5, 1, 2 and 10 all gave 2-2.6x the 100% young of 6efe7e8;
+    // 2 the most expected ones with the smallest dip in the herd's average
+    perfectWeight: 2,
+    // 'ceiling': a pair held by the needed-strands guard, over its value
+    // (below the room and make-up penalties, so it never breaks them)
+    holdBonus: 1,
     // the strand bonus (Auto mode; kinprogtune.js "Strand bonus"): a pair's
     // young + this x the young's expected copies of the herd's best Size and
     // Longevity strands / 4, per gene only while its copies are at most
@@ -636,6 +643,49 @@ function relatedPair(model, a, b, opts = null) {
     return relatedBy(model, a, b, opts ? opts.kinRule : 'pedigree', opts && opts.kinFloor != null ? opts.kinFloor : 0.5);
 }
 
+// The species' animals present (not exhibits, not dead).
+function speciesAnimals(model, species) {
+    return Array.from(model.animals.values()).filter(a => a.species === species && !a.exhibit && a.alive !== false);
+}
+
+// The species' fertility ages from the kin snapshot when the game was not asked.
+function withFertilityAges(model, species, info) {
+    const facts = model.speciesFacts && model.speciesFacts[species];
+    if (info.fertilityAges || !facts || facts.maturity == null) return info;
+    return Object.assign({}, info, { fertilityAges: { maturity: facts.maturity, infertility: facts.infertility } });
+}
+
+const canMoveAnimal = a => !a.moving && (a.lt === 'habitat' || a.lt === 'trade' || (!a.lt && !!a.hab));
+const waitsAtTrade = a => a.lt === 'trade' && !a.hab;
+
+// The programme's breeders. An animal away for a while (vet, quarantine,
+// transit) breeds in its assigned habitat: a breeder there, pinned (it can't
+// be moved now); one waiting at the trade centre only with useTradeCentre.
+function programmeBreeders(all, info, opts) {
+    return all.filter(a => isBreeder(a, info) && (canMoveAnimal(a) || (a.away && a.hab)) && (opts.useTradeCentre || !waitsAtTrade(a)));
+}
+
+// The species' state for the Breeding goal 'ceiling' (kinstrands.js
+// perfectState) over the programme's breeders, related by the programme's
+// kin rule; with the herd's best strands (bestStrands, for the texts).
+function perfectOf(model, species, info, opts, breeders, all) {
+    const stats = speciesStrands(model, species, info);
+    const st = perfectState(breeders, (m, f) => relatedPair(model, m, f, opts), stats, all);
+    st.bestStrands = stats.best;
+    return st;
+}
+
+// The same for Thin out and Auto mode (kincull.js, kinautocore.js), over the
+// breeders the programme would take. options: the programme's (kinRule,
+// kinFloor, useTradeCentre). -> perfectState or null.
+export function perfectStateOf(model, species, info = {}, options = {}) {
+    if (!model || !model.animals || !species) return null;
+    const opts = Object.assign({}, PROGRAMME_DEFAULTS, options);
+    const ix = withFertilityAges(model, species, info || {});
+    const all = speciesAnimals(model, species);
+    return perfectOf(model, species, ix, opts, programmeBreeders(all, ix, opts), all);
+}
+
 function lineOf(a) {
     return a.par && a.par.length ? a.par.slice().sort().join('+') : 'f:' + a.id;
 }
@@ -870,17 +920,22 @@ function makeContext(model, info, opts, breeders, all, habitats, home, spares = 
     });
     ctx.canGo = (i, p) => p === ctx.home[i] || (!ctx.pinned[i] && !(ctx.noBack[i] && ctx.noBack[i].has(p)) && (p === trade || (groupPlace[p] && allowed.has(placeKeys[p]))));
     // the pair's value, male m with female f (indices): -1 = related
-    // ('ceiling' while it waits, opts.ceilingWait: the expected young)
-    const young = opts.goal === 'ceiling' && !opts.ceilingWait ? youngUpside : youngQuality;
     // + the strand bonus (opts.strandTargets from prepare: the rare best strands)
     const sb = opts.strandTargets ? opts.strandBonus / 4 : 0;
+    // 'ceiling' (opts.perfect from prepare): + the chance of a 100% young,
+    // and the needed-strands guard's held pairs
+    const perfectOn = opts.goal === 'ceiling' && !!opts.perfect;
+    const pw = perfectOn ? opts.perfectWeight : 0;
+    const held = new Set(perfectOn ? opts.perfect.hold.map(x => `${x.m.id}|${x.f.id}`) : []);
     ctx.pv = (m, f) => {
         const k = m * n + f;
         let v = ctx.pvCache[k];
         if (v !== v) {
             const a = breeders[m], b = breeders[f];
             v = relatedPair(model, a, b, opts) ? -1
-                : (young(a, b) + (sb && sb * youngCopies(a, b, opts.strandTargets.best))) * conceptionChance(a, b, info) * longevityWeight(a, b, info);
+                : (youngQuality(a, b) + (sb && sb * youngCopies(a, b, opts.strandTargets.best)) + (pw && pw * (perfectChance(a, b) || 0)))
+                    * conceptionChance(a, b, info) * longevityWeight(a, b, info)
+                    + (held.size && held.has(`${a.id}|${b.id}`) ? opts.holdBonus : 0);
             ctx.pvCache[k] = v;
         }
         return v;
@@ -2220,16 +2275,11 @@ function keepSpares(ctx, place) {
 function prepare(model, species, info, destinations, assignments, options) {
     const opts = Object.assign({}, PROGRAMME_DEFAULTS, options);
     if (!model || !species) return null;
-    info = info || {};
-    // the species' fertility ages from the kin snapshot when the game was not asked
-    const facts = model.speciesFacts && model.speciesFacts[species];
-    if (!info.fertilityAges && facts && facts.maturity != null) info = Object.assign({}, info, { fertilityAges: { maturity: facts.maturity, infertility: facts.infertility } });
-    const all = Array.from(model.animals.values()).filter(a => a.species === species && !a.exhibit && a.alive !== false);
-    const canMoveA = a => !a.moving && (a.lt === 'habitat' || a.lt === 'trade' || (!a.lt && !!a.hab));
-    const inTrade = a => a.lt === 'trade' && !a.hab;
-    // an animal away for a while (vet, quarantine, transit) breeds in its
-    // assigned habitat: a breeder there, pinned (it can't be moved now)
-    const breeders = all.filter(a => isBreeder(a, info) && (canMoveA(a) || (a.away && a.hab)) && (opts.useTradeCentre || !inTrade(a)));
+    info = withFertilityAges(model, species, info || {});
+    const all = speciesAnimals(model, species);
+    const canMoveA = canMoveAnimal;
+    const inTrade = waitsAtTrade;
+    const breeders = programmeBreeders(all, info, opts);
     const tradeWaiting = all.filter(a => inTrade(a) && isBreeder(a, info) && canMoveA(a)).length;
     const home = new Map(all.map(a => [a.id, a.hab || (a.lt === 'trade' ? TRADE : AWAY)]));
     // non-breeding adults that may leave if the make-up has no place for them
@@ -2258,12 +2308,9 @@ function prepare(model, species, info, destinations, assignments, options) {
     const young = youngByHabitat(all);
     if (!infoX.spacePerAdult) infoX.spacePerAdult = estimateSpacePerAdult(info, young);
     if (!infoX.young) infoX.young = young;
-    // 'ceiling' waits while the herd's mean is far below its ceiling (it plans
-    // for the average young until then; kinstrands.js ceilingWaiting)
-    if (opts.goal === 'ceiling') {
-        const st = speciesStrands(model, species, info);
-        if (ceilingWaiting(st, opts.ceilingWithin)) opts.ceilingWait = { mean: st.mean, ceiling: st.ceiling };
-    }
+    // 'ceiling': the species' state for the most 100% young (the pair
+    // values, the held pairs; kinstrands.js perfectState)
+    if (opts.goal === 'ceiling') opts.perfect = perfectOf(model, species, info, opts, breeders, all);
     // the strand bonus: the herd's best strands that are still rare
     if (opts.strandBonus > 0) {
         const t = strandTargets(model, species, info, opts.strandGate);
@@ -2423,10 +2470,11 @@ function* programmeSteps(model, species, info, destinations, assignments, option
     }
     // the breeding goal it planned for, only when it is not the default
     // (Auto mode's runtime test checks the tuning reached it)
-    // (and, while it waits, the herd's mean and ceiling; with the strand
-    // bonus, the strands it counted: { lambda, best, share })
+    // (and with 'ceiling' the species' state, kinstrands.js perfectSummary;
+    // with the strand bonus, the strands it counted: { lambda, best, share })
     const strands = opts.strandTargets ? { strandBonus: { lambda: opts.strandBonus, best: opts.strandTargets.best, share: opts.strandTargets.share } } : {};
-    return Object.assign(opts.goal === 'ceiling' ? { goal: 'ceiling' } : {}, opts.ceilingWait ? { ceilingWait: opts.ceilingWait } : {}, strands, {
+    const perfect = opts.goal === 'ceiling' && opts.perfect ? { perfect: perfectSummary(opts.perfect, opts.perfect.bestStrands) } : {};
+    return Object.assign(opts.goal === 'ceiling' ? { goal: 'ceiling' } : {}, perfect, strands, {
         system: ctx.rule.system,
         rule: ctx.rule,
         moves,

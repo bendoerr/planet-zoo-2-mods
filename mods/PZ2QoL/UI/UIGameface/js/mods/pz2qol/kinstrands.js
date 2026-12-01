@@ -18,21 +18,12 @@
 //                 best young the strands present allow
 //
 // From parents with c1 and c2 copies a young gets two copies with chance
-// c1/2 x c2/2. The "Push the ceiling" goal (kinprogtune.js) scores a pair by
-// its best young (youngUpside) instead of its average one
-// (kinprogramme.js), and Thin out keeps the carriers (kincull.js). Mutation
-// (1% per letter, to a random other letter) is left out.
-//
-// The goal waits (ceilingWaiting) while the herd's mean is far below its
-// ceiling: there the limit is how fast good strands spread, and breeding for
-// the average young does better (a simulation of the owner's herds,
-// 2026-10-21: the ceiling goal lowered the herd's mean by 2-8 points over 20
-// years while it was 23-35 points below).
+// c1/2 x c2/2. Mutation (1% per letter, to a random other letter) is left
+// out. The "Push the ceiling" goal (kinprogtune.js) breeds for the most
+// young that are 100% in all four genes (perfectState below; kinprogramme.js
+// pairs for them, Thin out and Auto mode keep the animals they need).
 import { Sex, geneStrands, offspringTwelfths, ownGrades, strandGood } from './kincore.js';
 import { speciesId } from './speciesnamecore.js';
-
-// 'ceiling' waits while the herd's mean is more than this below the ceiling
-export const CEILING_WITHIN = 0.05;
 
 export const STRAND_GENES = Object.freeze(['S', 'L']);
 // the game's names for the two genes (Size is Vitality in game)
@@ -176,12 +167,6 @@ export function breedingValue(a, stats = null) {
     return parts.length ? parts.reduce((s, v) => s + v, 0) / parts.length : null;
 }
 
-// The ceiling goal waits while the herd's mean is more than `within` below
-// the ceiling (no gene data: it does not wait).
-export function ceilingWaiting(stats, within = CEILING_WITHIN) {
-    return !!(stats && stats.ceiling != null && stats.mean != null && stats.ceiling - stats.mean > within + 1e-9);
-}
-
 // The carriers that must stay, from `animals` (the ones in habitats): per
 // best strand the last two, one of each sex where possible (like Thin out's
 // keepBest), the most copies first, then both strands, then breeding now.
@@ -222,38 +207,213 @@ export function lastCarrier(stats, a, staying) {
     return '';
 }
 
-// The young's four-gene average (the genes with data on both sides) over
-// every equally likely outcome: one strand per gene from each parent, 4 per
-// gene, genes independent (4^4 = 256). -> [count per twelfth of the summed
-// genes] and the number of genes, or null.
-export function youngDistribution(m, f) {
+// ------------------------------------------- the most 100% young
+//
+// The Breeding goal "Push the ceiling" (the owner, 2026-11-30): near the top
+// what sells is a young that is 100% in all four genes, far above a 90% one,
+// so the goal is the most such young, not the best average young. Per gene a
+// pair has 4 equally likely strand combinations and the genes are drawn
+// independently (565 trios of the owner's saves), so the chance of a 100%
+// young is the product over the genes of (combinations at 100%) / 4:
+// Vitality and Longevity need two 6/6 strands, Fertility and Immunity two
+// strands that differ at all six loci. Mutation spoils about 1 in 5 of them
+// (1 letter in 100), the same for every pair, so it is left out.
+//
+// Per species (perfectState):
+//   ready    a pair can have a 100% young: the pair value adds its chance
+//            (kinprogramme.js perfectWeight) and the best pairs stay
+//   blocked  no pair can, but the herd has 6/6 Vitality and Longevity
+//            strands: the needed-strands guard holds the animal a gene
+//            depends on with a mate, until a young of theirs carries it
+//   never    the herd's best Vitality or Longevity strand is below 6/6: only
+//            a bought animal helps (the guard holds it once it is here)
+
+export const PERFECT_GENES = Object.freeze(['size', 'longevity', 'fertility', 'immunity']);
+export const PERFECT_NAME = Object.freeze({ size: 'Vitality', longevity: 'Longevity', fertility: 'Fertility', immunity: 'Immunity' });
+const PERFECT_KEY = Object.freeze({ size: 'S', longevity: 'L', fertility: 'F', immunity: 'I' });
+
+// Per gene, how many of the pair's 4 strand combinations give a 100% young
+// (0..4): { size, longevity, fertility, immunity }, or null without data for
+// all four.
+export function perfectWays(m, f) {
     const per = offspringTwelfths(m && m.genes, f && f.genes);
-    const genes = per ? Object.values(per) : [];
-    if (!genes.length) return null;
-    let dist = [1];
-    for (const vals of genes) {
-        const next = new Array(dist.length + 12).fill(0);
-        for (let s = 0; s < dist.length; s++) {
-            if (dist[s]) for (const v of vals) next[s + v] += dist[s];
-        }
-        dist = next;
+    if (!per) return null;
+    const out = {};
+    for (const g of PERFECT_GENES) {
+        if (!per[g]) return null;
+        out[g] = per[g].filter(v => v === 12).length;
     }
-    return { dist, genes: genes.length, total: Math.pow(4, genes.length) };
+    return out;
 }
 
-// A pair's best young (0..1): the mean of the best quarter of those
-// outcomes (64 of 256). 0.5 without gene data, like youngQuality.
-export function youngUpside(m, f) {
-    const d = youngDistribution(m, f);
-    if (!d) return 0.5;
-    const quarter = d.total / 4;
-    let want = quarter, sum = 0;
-    for (let s = d.dist.length - 1; s >= 0 && want > 0; s--) {
-        const take = Math.min(want, d.dist[s]);
-        sum += take * s;
-        want -= take;
+// The chance (0..1) that the pair's young is 100% in all four genes, or null
+// without gene data.
+export function perfectChance(m, f) {
+    const w = perfectWays(m, f);
+    return w ? PERFECT_GENES.reduce((p, g) => p * w[g] / 4, 1) : null;
+}
+
+// "1 in 8" ('none' for 0).
+export function chanceText(p) {
+    return p > 0 ? `1 in ${Math.round(1 / p)}` : 'none';
+}
+
+// The young's expected four-gene average (0..1; 0.5 without data), as
+// kinprogramme.js youngQuality: it breaks ties.
+function expectedYoung(m, f) {
+    const per = offspringTwelfths(m && m.genes, f && f.genes);
+    const genes = per ? Object.values(per) : [];
+    if (!genes.length) return 0.5;
+    return genes.reduce((s, v) => s + v.reduce((x, y) => x + y, 0) / 48, 0) / genes.length;
+}
+
+// Whether a present young of `a` (alive, not past breeding) already carries
+// the strand it is held for: a 6/6 strand (Vitality, Longevity) or one of
+// its own two strands (Fertility, Immunity).
+function carriedOn(a, gene, others, past) {
+    if (!others) return false;
+    const k = PERFECT_KEY[gene];
+    const mine = geneStrands(a.genes, k);
+    const id = String(a.guid || a.id);
+    return others.some(y => {
+        if (y === a || (past && past.has(y.id)) || !(y.par || []).map(String).includes(id)) return false;
+        if (gene === 'size' || gene === 'longevity') {
+            const v = strandGood(y.genes, k);
+            return !!v && Math.max(v[0], v[1]) >= 6;
+        }
+        const s = geneStrands(y.genes, k);
+        return !!(s && mine) && s.some(x => mine.some(m => m.join('') === x.join('')));
+    });
+}
+
+// One species' state for the goal. breeders: the animals that may breed now
+// (kinprogramme.js perfectStateOf: the programme's breeders); related(m, f):
+// the kin rule forbids the pair; stats: speciesStrands (the herd's best
+// strands, juveniles included); others: the species' animals present (the
+// held animals' young). -> {
+//   state: 'ready' | 'blocked' | 'never' | null (no pair with gene data),
+//   pairs: allowed pairs with gene data, ready: pairs with a chance,
+//   best: { m, f, p } (the best chance, ties by the expected young) | null,
+//   blocks: { gene: pairs with no 100% combination in it },
+//   keep: Map(id -> why): never sent away (the best pairs; the held ones),
+//   hold: [{ m, f, gene, why }]: placed together (the needed-strands guard) }
+// The guard, per gene, at most one pair, an animal in at most one, and only
+// for an animal with breeders of its own sex beside it (the only male of a
+// herd breeds anyway):
+//   - a door: one animal of a sex is in every pair with a 100% combination
+//     in the gene (a bought one, say): it is held with its best mate there;
+//   - a first carrier: no pair has one, and one or two breeders carry a 6/6
+//     Vitality or Longevity strand: one is held with its best mate (one with
+//     the other gene's 6/6 strand first), so its young carry it.
+// The best mate: the most genes with a 100% combination, then the expected
+// young. A hold ends once a young of the held animal carries the strand.
+export function perfectState(breeders, related = null, stats = null, others = null) {
+    const out = { state: null, pairs: 0, ready: 0, best: null, blocks: {}, keep: new Map(), hold: [] };
+    for (const g of PERFECT_GENES) out.blocks[g] = 0;
+    const list = (breeders || []).filter(Boolean);
+    const pairs = [];
+    for (const m of list.filter(a => a.sex === Sex.Male)) {
+        for (const f of list.filter(a => a.sex === Sex.Female)) {
+            if (related && related(m, f)) continue;
+            const ways = perfectWays(m, f);
+            if (!ways) continue;
+            const p = PERFECT_GENES.reduce((x, g) => x * ways[g] / 4, 1);
+            pairs.push({ m, f, ways, p, open: PERFECT_GENES.filter(g => ways[g] > 0).length, young: expectedYoung(m, f) });
+            for (const g of PERFECT_GENES) if (!ways[g]) out.blocks[g]++;
+        }
     }
-    return sum / quarter / (12 * d.genes);
+    out.pairs = pairs.length;
+    if (!pairs.length) return out;
+    const top = Math.max(...pairs.map(x => x.p));
+    out.ready = pairs.filter(x => x.p > 0).length;
+    const byMate = (x, y) => y.open - x.open || y.p - x.p || y.young - x.young;
+    if (top > 0) {
+        out.state = 'ready';
+        const best = pairs.filter(x => x.p >= top - 1e-12).sort((x, y) => y.young - x.young);
+        out.best = { m: best[0].m, f: best[0].f, p: top };
+        for (const x of best) {
+            const why = `the best pair for a 100% young (${x.m.name || 'a male'} × ${x.f.name || 'a female'}, ${chanceText(top)})`;
+            for (const a of [x.m, x.f]) if (!out.keep.has(a.id)) out.keep.set(a.id, why);
+        }
+        return out;
+    }
+    const b = stats && stats.best;
+    out.state = b && ((b.S != null && b.S < 6) || (b.L != null && b.L < 6)) ? 'never' : 'blocked';
+    const used = new Set();
+    const free = x => !used.has(x.m.id) && !used.has(x.f.id);
+    const rivals = a => list.filter(b => b !== a && b.sex === a.sex).length > 0;
+    const holdPair = (x, gene, why) => {
+        out.hold.push({ m: x.m, f: x.f, gene, why });
+        for (const a of [x.m, x.f]) {
+            used.add(a.id);
+            out.keep.set(a.id, why);
+        }
+    };
+    for (const g of PERFECT_GENES) {
+        const open = pairs.filter(x => x.ways[g] > 0);
+        if (open.length) {
+            for (const side of ['m', 'f']) {
+                const door = open[0][side];
+                if (open.some(x => x[side] !== door) || used.has(door.id) || !rivals(door) || carriedOn(door, g, others, stats && stats.past)) continue;
+                const mate = open.filter(free).sort(byMate)[0];
+                if (mate) holdPair(mate, g, `held: the only ${side === 'm' ? 'male' : 'female'} whose young can be 100% in ${PERFECT_NAME[g]}`);
+                break;
+            }
+            continue;
+        }
+        if (g !== 'size' && g !== 'longevity') continue;
+        const k = PERFECT_KEY[g], other = g === 'size' ? 'L' : 'S';
+        const six = (a, key) => {
+            const v = strandGood(a.genes, key);
+            return !!v && Math.max(v[0], v[1]) >= 6;
+        };
+        const carriers = list.filter(a => six(a, k));
+        if (!carriers.length || carriers.length > 2 || !carriers.some(rivals)) continue;
+        const carrierOf = x => (carriers.includes(x.m) && rivals(x.m) ? x.m : carriers.includes(x.f) && rivals(x.f) ? x.f : null);
+        const cand = pairs.filter(x => free(x) && carrierOf(x) && !carriedOn(carrierOf(x), g, others, stats && stats.past));
+        const partner = x => (carrierOf(x) === x.m ? x.f : x.m);
+        const mate = cand.sort((x, y) => six(partner(y), other) - six(partner(x), other) || byMate(x, y))[0];
+        if (mate) holdPair(mate, g, `held: brings the 6/6 ${PERFECT_NAME[g]} strand the pairs lack`);
+    }
+    return out;
+}
+
+// The state as plain data (for plans, logs and the windows): names, not
+// animals. bestStrands: { S, L } (speciesStrands best) or null.
+export function perfectSummary(st, bestStrands = null) {
+    if (!st || !st.state) return null;
+    const nm = a => (a && (a.name || `Animal ${a.id}`)) || '';
+    return {
+        state: st.state, pairs: st.pairs, ready: st.ready, blocks: Object.assign({}, st.blocks),
+        best: st.best ? { m: st.best.m.id, f: st.best.f.id, mName: nm(st.best.m), fName: nm(st.best.f), p: st.best.p } : null,
+        hold: st.hold.map(x => ({ m: x.m.id, f: x.f.id, mName: nm(x.m), fName: nm(x.f), gene: x.gene, why: x.why })),
+        keep: Array.from(st.keep, ([id, why]) => ({ id, why })),
+        bestStrands: bestStrands ? { S: bestStrands.S, L: bestStrands.L } : null,
+    };
+}
+
+// One line for the Breeding window and the Auto panel ('' without data).
+export function perfectText(s) {
+    if (!s || !s.state) return '';
+    if (s.state === 'ready') {
+        const b = s.best;
+        return `Best chance of a 100% young: ${chanceText(b.p)} (${b.mName} × ${b.fName}). ${s.ready} of ${s.pairs} pairs have a chance; Push the ceiling pairs for it and keeps the best pair.`;
+    }
+    let text;
+    if (s.state === 'never') {
+        const low = STRAND_GENES.filter(k => s.bestStrands && s.bestStrands[k] != null && s.bestStrands[k] < 6)
+            .map(k => `${STRAND_NAME[k]} strand is ${s.bestStrands[k]}/6`);
+        text = `No pair can have a 100% young: the herd's best ${low.join(' and its best ')}. Only a bought animal with a 6/6 strand changes that.`;
+    }
+    else {
+        const worst = PERFECT_GENES.filter(g => s.blocks[g] > 0).sort((x, y) => s.blocks[y] - s.blocks[x]);
+        const all = worst.filter(g => s.blocks[g] >= s.pairs);
+        text = all.length
+            ? `No pair can have a 100% young yet: ${all.map(g => PERFECT_NAME[g]).join(' and ')} rule${all.length > 1 ? '' : 's'} out all ${s.pairs} pairs.`
+            : `No pair can have a 100% young yet (${worst.slice(0, 2).map(g => `${PERFECT_NAME[g]} rules out ${s.blocks[g]} of ${s.pairs}`).join(', ')}).`;
+    }
+    const holds = s.hold.map(x => `${x.mName} × ${x.fName} (${x.why.replace(/^held: /, '')})`);
+    return holds.length ? `${text} Held together: ${holds.join('; ')}.` : text;
 }
 
 // ------------------------------------------------- the strand bonus

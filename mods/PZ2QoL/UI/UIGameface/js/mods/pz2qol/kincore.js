@@ -612,7 +612,7 @@ export function geneStrands(genes, key) {
 // The young's four equally likely values of each gene, in twelfths (0..12),
 // by predictOffspring's formulas: { fertility: [4], immunity: [4], size:
 // [4], longevity: [4] } (a gene without data on either side left out), or
-// null. kinstrands.js youngUpside.
+// null. kinstrands.js perfectWays.
 export function offspringTwelfths(genesA, genesB) {
     if (!genesA || !genesB) return null;
     const out = {};

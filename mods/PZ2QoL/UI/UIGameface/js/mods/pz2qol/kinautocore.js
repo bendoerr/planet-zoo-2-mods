@@ -413,13 +413,18 @@ function keepLastBreeders(input, out) {
 
 // The Breeding goal "Push the ceiling": the last two carriers of each best
 // strand in the habitats (kinstrands.js carrierKeepers, the ones Thin out
-// keeps) are never sent to the trade centre, by Thin out or the programme.
+// keeps), the animals of the pairs with the best chance of a 100% young and
+// the pairs the needed-strands guard holds (the programme's perfect.keep,
+// kinstrands.js perfectState) are never sent to the trade centre, by Thin
+// out or the programme.
 function keepCarriers(input, out) {
     const { model, species } = input;
     if (!model) return;
     const all = Array.from(model.animals.values()).filter(a => a.species === species && !a.exhibit && a.alive !== false);
     const stats = speciesStrands(model, species, input.info || {});
     const keep = carrierKeepers(stats, all.filter(a => a.hab), breedsNow);
+    const perfect = out.programme && out.programme.perfect;
+    if (perfect) for (const k of perfect.keep) if (!keep.has(k.id)) keep.set(k.id, k.why);
     // Thin out's send for the game's most per sex (move.limit) stops only for
     // a strand's last carrier among the animals staying in the habitats
     const leaving = new Set(out.moves.filter(m => m.to === TRADE).map(m => String(m.id)));

@@ -143,10 +143,16 @@ Used by the proposal `docs/PROPOSAL-inbreeding-qol.md`.
   species the best size and longevity strand (A/B letters, 0..6) among animals present and not
   past breeding, juveniles included; ceiling = (2 × best S + 2 × best L + 12 + 12) / 48. From
   parents with c1 and c2 copies a young gets two copies with chance c1/2 × c2/2. Mutation
-  (about 1% per letter) is ignored. `kinstrands.js` (copies, carriers, ceiling, `youngUpside`:
-  the best quarter of the 256 equally likely four-gene outcomes) and the Breeding goal "Push the
-  ceiling" (`kinprogtune.js` `goal`; `kinprogramme.js` pair value; `kincull.js` breeding value,
-  carrier guard; `kinautocore.js` keeps the carriers in Auto mode too).
+  (about 1% per letter) is ignored. `kinstrands.js` (copies, carriers, ceiling) and the Breeding
+  goal "Push the ceiling" (`kinprogtune.js` `goal`; below).
+- **A 100% young** (**offline**, from the formula and independent genes): per gene a pair has 4
+  equally likely strand combinations, so the chance of a young that is 100% in all four genes is
+  the product over the genes of (combinations at 100%) / 4: Size and Longevity need two 6/6 strands,
+  Fertility and Immunity two strands that differ at all six loci. Two 0% Fertility parents can
+  give only 100% young (AAAAAA/AAAAAA × BBBBBB/BBBBBB); two 100% siblings can give 0% ones.
+  Proven against the game's Compare Mates on two golden eagles (2026-11-30: Longevity 92–100,
+  Fertility 17–100, Immunity 67–100 = 2, 2 and 2 of 4 at 100%: 1 in 8). Mutation spoils about 1 in
+  5 would-be-perfect young. `kinstrands.js` `perfectWays`, `perfectChance`.
 - Inheritance facts from 565 parent/young trios in one player's Franchise saves (**offline**,
   1.0.5, 2026-10-21, records read from the saves): strand A always comes from the mother, strand B from
   the father; whole strands, no crossover; genes assort independently. Mutation is **1.00% per
@@ -167,9 +173,20 @@ Used by the proposal `docs/PROPOSAL-inbreeding-qol.md`.
   next conception (**proven** in the saves, 2026-10-29: "Breeding measured" below).
 - A simulation of real herds 23–35 points below their ceilings: breeding for the young's best
   quarter plus a keep value without Immunity lowered the four-gene mean by 2–8 points over 20
-  years (Immunity fell to 54–72%). Push the ceiling therefore waits until a herd is within 5 points
-  (`kinstrands.js` `ceilingWaiting`) and its keep value counts the young's Immunity with the herd
-  (`youngImmunity`).
+  years (Immunity fell to 54–72%). Push the ceiling then waited until a herd was within 5 points of
+  a ceiling that counts Fertility and Immunity at 100%; no herd ever got there (the owner,
+  2026-11-30), so it bred for the average young.
+- **Push the ceiling, since 2026-11-30** (the owner: near the top what sells is a 100% young, far
+  above a 90% one): `kinstrands.js` `perfectState` per species: *ready* (a pair can have a 100%
+  young), *blocked* (none can; 6/6 strands exist) or *never* (the best Vitality or Longevity strand
+  is below 6/6). The pair value is (young + `perfectWeight` × chance of a 100% young) × conception ×
+  breeding years (`kinprogramme.js`); the best pair is never sent away (Thin out, Auto mode). The
+  needed-strands guard (blocked, never): the one animal of a sex through which a gene can be 100%
+  (a door), or one of the first one or two carriers of a 6/6 strand no pair can use, is held with
+  its best mate (`holdBonus` on that pair's value, kept by Thin out and Auto mode) until a young of
+  it carries the strand; never for an animal without breeders of its own sex beside it. Thin out
+  otherwise culls by own grades, as for the average young. Texts: `perfectText` (Breeding window,
+  Auto panel).
 - **Strand bonus** (PZ2QoL 2026-10-29, built, **off**): `kinprogramme.js` option `strandBonus` (λ,
   0 off) adds λ / 4 × the young's expected copies of the herd's best Size and Longevity strands
   (`kinstrands.js` `youngCopies`: c / 2 per parent per gene) to a pair's young, per gene while that
