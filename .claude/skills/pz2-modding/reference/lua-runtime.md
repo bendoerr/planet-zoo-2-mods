@@ -39,7 +39,8 @@
   copied it) keeps that one instead of a second. A function replaced on the **same** table is not
   re-wrapped: PZ2Guardian wraps some of the same functions (`DarwinWorld.OnActivate`/`OnDeactivate`,
   `GameScript.OnPrepareToShutdown`, `HUDUI.Shutdown`), and wrapping over its wrapper would run
-  PZ2QoL's code twice. Hub tools back on 27037565: **proven** (owner, 2026-12-02, build 9301185).
+  PZ2QoL's code twice. Hub tools back on 27037565: **proven** (owner, 2026-12-02, build 9301185;
+  again with 91e3eb9, park data too, clean exit).
 - **Never patch a module's table before its file has finished.** `module(...)` puts the table in
   `package.loaded` first; for a manager (`module(..., Mutators.Manager("Interfaces.I…"))`) it then
   loads the interface file, whose own top-level `require` passes the mod's require hook, all
@@ -49,7 +50,8 @@
   breeding programme empty). **proven** (owner, 2026-12-02, build 9301185). First-time patches
   therefore run only where a load has finished (require/tryrequire returning that name, the
   manager load returning it, the SetModes sweeps, or at once when already loaded). Lua test 18
-  "mid-load". Also: `Object.subclass(Base)` **copies** the base's fields into the class
+  "mid-load"; **proven** (owner, 2026-12-02, build 91e3eb9: Species board and breeding programme
+  fill in again, hub tools work, clean exit). Also: `Object.subclass(Base)` **copies** the base's fields into the class
   (`common.object.lua` `_object_class`), so a ViewWrapper subclass has its own `Init`/`Shutdown`
   even when its file defines none.
 - Patched so far, all **proven**:
