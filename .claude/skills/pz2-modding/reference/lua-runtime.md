@@ -24,6 +24,21 @@
   keep the patches keyed by lower-case name. **proven**
 - Patch by replacing a table function and **calling the original**. Use `pcall` around anything
   of the mod's own.
+- **A module's table can be replaced after it was patched.** On build 27037565 (2026-12-02) a new
+  module, `events.eventactionshowletterfanfare`, requires `UI.Controllers.FrontEndUI` early in
+  start-up (about 1.6 s); the game then loads it again into a **new table** that replaces the
+  first in `package.loaded` (about 2.3 s), and the main menu uses the new one. A patch applied
+  once per module name sits on the dead table and never runs: the hub page stays vanilla.
+  **proven** for the BEAST lab (BEAST spec 2.57, session S6); PZ2QoL had the same once-per-name
+  design. Core now tracks patches per table (`Core.tPatched[key][table]`), and after every
+  `require` / `tryrequire` (any module), every manager load and before and after
+  `ModeHelper.SetModes` it checks each patched name in `package.loaded`: a table it has not
+  patched gets every patch again (trace `repatch_<module>`, `Core.nRepatched`). A table that
+  already reaches one of Core's wrappers from another table (inherits or copied it) keeps that one
+  instead of a second. A function replaced on the **same** table is not re-wrapped: PZ2Guardian
+  wraps some of the same functions (`DarwinWorld.OnActivate`/`OnDeactivate`,
+  `GameScript.OnPrepareToShutdown`, `HUDUI.Shutdown`), and wrapping over its wrapper would run
+  PZ2QoL's code twice. **offline** (Lua test 18); in game to be confirmed.
 - Patched so far, all **proven**:
   - `UI.Controllers.FrontEndUI.Init`/`Shutdown`
   - `UI.Controllers.HUDUI.Init`/`Shutdown`
@@ -38,8 +53,9 @@
   `"AnimalMovementMode"` → `Editors.Animal.AnimalMovementEditMode` come through a second ModeHelper
   (`BaseEditMode.SetNewMode`). PZ2QoL Core wraps `ModeHelper.SetModes`: it requires the modes
   through the hooked require, then runs `Core:ApplyLoadedPatches()` (patches anything in
-  `package.loaded` that has pending patches), then the original. **offline** (decompiled, Lua
-  test 13); in-game trace `guard_move_patched` not yet seen.
+  `package.loaded` that has pending patches, or a new table), then the original, then the sweep
+  again. **offline** (decompiled, Lua tests 13 and 18); in-game trace `guard_move_patched` not
+  yet seen.
 - `Editors.Shared.BaseUIMode.SetNewMode(sMode, tParams)` is a plain module function every in-park
   mode change goes through (`RequestNewModeWithCallback` → `ModeHelperComponent:OnModeEvent`); callers
   look it up as `BaseUIMode.SetNewMode` each time, so wrapping the module field intercepts them.

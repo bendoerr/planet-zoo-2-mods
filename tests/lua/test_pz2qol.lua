@@ -2530,5 +2530,116 @@ do (function()
 	api.time.GetPerformanceTimer = fnTimerWas17
 end)() end
 
+-----------------------------------------------------------------------
+-- 18. A module table the game replaces is patched again
+-----------------------------------------------------------------------
+-- Build 27037565 (2026-12-02): UI.Controllers.FrontEndUI is loaded early
+-- in start-up, then loaded again into a new table that replaces the first
+-- in package.loaded; the main menu uses the new table. Patched once per
+-- name, the hub kept the game's page (BEAST spec 2.54, 2.57).
+do (function()
+	local bProbeWas, sOverlayWas = Hub.bProbeOk, Hub.sOverlayState
+	Hub.bProbeOk, Hub.sOverlayState = true, "mapped"
+	local function newFrontEnd()
+		local T = setmetatable({}, { __index = ViewWrapper })
+		T.new = function(self, fnReady)
+			local o = setmetatable({}, { __index = T })
+			o:Init({ sViewName = "FrontEnd", sViewAddress = "coui://UIGameface/Frontend.html", fnOnReadyCallback = fnReady })
+			return o
+		end
+		return T
+	end
+	local nRepatchedWas = Core.nRepatched
+
+	-- the replacement happens outside the require hook; the next require
+	-- of any module notices it
+	local FE2 = newFrontEnd()
+	package.loaded["ui.controllers.frontendui"] = FE2
+	check(rawget(FE2, "Init") == nil, "replace: new table not patched before the next require")
+	require("UI2.ViewWrapper")
+	check(rawget(FE2, "Init") ~= nil, "replace: new table patched after a require of another module")
+	check(Core.nRepatched == nRepatchedWas + 1, "replace: counted as a re-patch")
+	check(rawget(tFE, "Init") ~= nil, "replace: the first table keeps its patch")
+	tCalls = {}
+	local oFE18 = FE2:new(function() record("GameReady18") end)
+	check(oFE18.sViewAddress == "coui://UIGameface/PZ2QoLFrontend.html", "replace: main menu on the new table gets the mod page (got " .. tostring(oFE18.sViewAddress) .. ")")
+	check(Hub.oFrontEndUI == oFE18 and Hub.bFrontEndIsModded, "replace: the hub view is the new one")
+	makeReady(oFE18)
+	check(#calls("GameReady18") == 1, "replace: the game's ready callback still runs")
+	local nViewInits = #calls("ViewInit")
+	require("UI2.ViewWrapper")
+	FE2:new(function() end)
+	check(#calls("ViewInit") == nViewInits + 1, "replace: a later sweep does not wrap the table again")
+
+	-- through a manager load (the Environment's own require copy)
+	local FE3 = newFrontEnd()
+	package.loaded["ui.controllers.frontendui"] = FE3
+	oEnv:_LoadManagerModule("Managers.TestManager")
+	check(rawget(FE3, "Init") ~= nil, "replace: patched after a manager load")
+
+	-- the game's SetModes replaces it (and the ModeHelper table itself was replaced)
+	local FE4 = newFrontEnd()
+	local fnSetModes18 = function(self, tModes) package.loaded["ui.controllers.frontendui"] = FE4 end
+	local MH18 = { SetModes = fnSetModes18 }
+	package.loaded["gamehelpers.modehelper"] = MH18
+	require("UI2.ViewWrapper")
+	check(MH18.SetModes ~= fnSetModes18, "replace: a new ModeHelper table is patched too")
+	MH18:SetModes({})
+	check(rawget(FE4, "Init") ~= nil, "replace: patched right after SetModes")
+	local oFE4 = FE4:new(function() end)
+	check(oFE4.sViewAddress == "coui://UIGameface/PZ2QoLFrontend.html", "replace: SetModes route gives the mod page")
+
+	-- a table that inherits from, or copies, a patched one is not wrapped twice
+	local n18 = 0
+	Core:AddModulePatch("Test.Replaced18", function(t)
+		local fn = t.Run
+		t.Run = function(...)
+			n18 = n18 + 1
+			return fn(...)
+		end
+	end)
+	local A = { Run = function() return "a" end }
+	package.loaded["test.replaced18"] = A
+	require("UI2.ViewWrapper")
+	check(A.Run() == "a" and n18 == 1, "replace: first table wrapped once")
+	local B = setmetatable({}, { __index = A })
+	package.loaded["test.replaced18"] = B
+	require("UI2.ViewWrapper")
+	n18 = 0
+	check(B.Run() == "a" and n18 == 1 and rawget(B, "Run") == nil, "replace: a table inheriting the wrapper is not wrapped again (" .. n18 .. ")")
+	local C = {}
+	for k, v in pairs(A) do C[k] = v end
+	package.loaded["test.replaced18"] = C
+	require("UI2.ViewWrapper")
+	n18 = 0
+	check(C.Run() == "a" and n18 == 1, "replace: a copy of the wrapped table is not wrapped again (" .. n18 .. ")")
+	local D = { Run = function() return "d" end }
+	package.loaded["test.replaced18"] = D
+	require("UI2.ViewWrapper")
+	require("UI2.ViewWrapper")
+	n18 = 0
+	check(D.Run() == "d" and n18 == 1, "replace: a fresh table wrapped once, however many sweeps (" .. n18 .. ")")
+
+	-- a patch that requires a module: the next patch is not applied under it
+	local tOrder = {}
+	Core:AddModulePatch("Test.Nested18", function(t)
+		local fn = t.Run
+		require("UI2.ViewWrapper")
+		t.Run = function() tOrder[#tOrder + 1] = "p1"; return fn() end
+	end)
+	Core:AddModulePatch("Test.Nested18", function(t)
+		local fn = t.Run
+		t.Run = function() tOrder[#tOrder + 1] = "p2"; return fn() end
+	end)
+	local E = { Run = function() tOrder[#tOrder + 1] = "game" end }
+	package.loaded["test.nested18"] = E
+	require("UI2.ViewWrapper")
+	E.Run()
+	check(table.concat(tOrder, ",") == "p2,p1,game", "nested: both patches, in order, once each: " .. table.concat(tOrder, ","))
+	check(not Core.bApplying, "nested: not left applying")
+
+	Hub.bProbeOk, Hub.sOverlayState = bProbeWas, sOverlayWas
+end)() end
+
 print(string.format("%d passed, %d failed", nPassed, nFailed))
 os.exit(nFailed == 0 and 0 or 1)
