@@ -31,14 +31,27 @@
   once per module name sits on the dead table and never runs: the hub page stays vanilla.
   **proven** for the BEAST lab (BEAST spec 2.57, session S6); PZ2QoL had the same once-per-name
   design. Core now tracks patches per table (`Core.tPatched[key][table]`), and after every
-  `require` / `tryrequire` (any module), every manager load and before and after
-  `ModeHelper.SetModes` it checks each patched name in `package.loaded`: a table it has not
-  patched gets every patch again (trace `repatch_<module>`, `Core.nRepatched`). A table that
-  already reaches one of Core's wrappers from another table (inherits or copied it) keeps that one
-  instead of a second. A function replaced on the **same** table is not re-wrapped: PZ2Guardian
-  wraps some of the same functions (`DarwinWorld.OnActivate`/`OnDeactivate`,
+  `require` / `tryrequire` (any module) and every manager load it checks each name it has
+  patched before: a **new** table there gets every patch again (trace `repatch_<module>`,
+  `Core.nRepatched`), but only once it has, as functions, every field the patches wrapped on the
+  old table (`Core.tShape`). The sweeps around `ModeHelper.SetModes` patch any loaded table, as
+  before. A table that already reaches one of Core's wrappers from another table (inherits or
+  copied it) keeps that one instead of a second. A function replaced on the **same** table is not
+  re-wrapped: PZ2Guardian wraps some of the same functions (`DarwinWorld.OnActivate`/`OnDeactivate`,
   `GameScript.OnPrepareToShutdown`, `HUDUI.Shutdown`), and wrapping over its wrapper would run
-  PZ2QoL's code twice. **offline** (Lua test 18); in game to be confirmed.
+  PZ2QoL's code twice. Hub tools back on 27037565: **proven** (owner, 2026-12-02, build 9301185).
+- **Never patch a module's table before its file has finished.** `module(...)` puts the table in
+  `package.loaded` first; for a manager (`module(..., Mutators.Manager("Interfaces.I…"))`) it then
+  loads the interface file, whose own top-level `require` passes the mod's require hook, all
+  before the manager file defines `Init`/`Advance`/`Shutdown`. A check after every require that
+  also patched first-time tables caught `Managers.HeatMapManager` empty there: Kin's patch found
+  no `Advance`, the table was marked done, and the park never ticked ("Waiting for animal data",
+  breeding programme empty). **proven** (owner, 2026-12-02, build 9301185). First-time patches
+  therefore run only where a load has finished (require/tryrequire returning that name, the
+  manager load returning it, the SetModes sweeps, or at once when already loaded). Lua test 18
+  "mid-load". Also: `Object.subclass(Base)` **copies** the base's fields into the class
+  (`common.object.lua` `_object_class`), so a ViewWrapper subclass has its own `Init`/`Shutdown`
+  even when its file defines none.
 - Patched so far, all **proven**:
   - `UI.Controllers.FrontEndUI.Init`/`Shutdown`
   - `UI.Controllers.HUDUI.Init`/`Shutdown`

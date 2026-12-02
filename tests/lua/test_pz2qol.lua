@@ -2540,8 +2540,10 @@ end)() end
 do (function()
 	local bProbeWas, sOverlayWas = Hub.bProbeOk, Hub.sOverlayState
 	Hub.bProbeOk, Hub.sOverlayState = true, "mapped"
+	-- as the game's Object.subclass(ViewWrapper): the base's functions copied in
 	local function newFrontEnd()
-		local T = setmetatable({}, { __index = ViewWrapper })
+		local T = {}
+		for k, v in pairs(ViewWrapper) do T[k] = v end
 		T.new = function(self, fnReady)
 			local o = setmetatable({}, { __index = T })
 			o:Init({ sViewName = "FrontEnd", sViewAddress = "coui://UIGameface/Frontend.html", fnOnReadyCallback = fnReady })
@@ -2555,9 +2557,9 @@ do (function()
 	-- of any module notices it
 	local FE2 = newFrontEnd()
 	package.loaded["ui.controllers.frontendui"] = FE2
-	check(rawget(FE2, "Init") == nil, "replace: new table not patched before the next require")
+	local fnInitFE2 = FE2.Init
 	require("UI2.ViewWrapper")
-	check(rawget(FE2, "Init") ~= nil, "replace: new table patched after a require of another module")
+	check(FE2.Init ~= fnInitFE2, "replace: new table patched after a require of another module")
 	check(Core.nRepatched == nRepatchedWas + 1, "replace: counted as a re-patch")
 	check(rawget(tFE, "Init") ~= nil, "replace: the first table keeps its patch")
 	tCalls = {}
@@ -2566,16 +2568,16 @@ do (function()
 	check(Hub.oFrontEndUI == oFE18 and Hub.bFrontEndIsModded, "replace: the hub view is the new one")
 	makeReady(oFE18)
 	check(#calls("GameReady18") == 1, "replace: the game's ready callback still runs")
-	local nViewInits = #calls("ViewInit")
+	local fnInitNow = FE2.Init
 	require("UI2.ViewWrapper")
-	FE2:new(function() end)
-	check(#calls("ViewInit") == nViewInits + 1, "replace: a later sweep does not wrap the table again")
+	check(FE2.Init == fnInitNow, "replace: a later sweep does not wrap the table again")
 
 	-- through a manager load (the Environment's own require copy)
 	local FE3 = newFrontEnd()
 	package.loaded["ui.controllers.frontendui"] = FE3
+	local fnInitFE3 = FE3.Init
 	oEnv:_LoadManagerModule("Managers.TestManager")
-	check(rawget(FE3, "Init") ~= nil, "replace: patched after a manager load")
+	check(FE3.Init ~= fnInitFE3, "replace: patched after a manager load")
 
 	-- the game's SetModes replaces it (and the ModeHelper table itself was replaced)
 	local FE4 = newFrontEnd()
@@ -2584,8 +2586,9 @@ do (function()
 	package.loaded["gamehelpers.modehelper"] = MH18
 	require("UI2.ViewWrapper")
 	check(MH18.SetModes ~= fnSetModes18, "replace: a new ModeHelper table is patched too")
+	local fnInitFE4 = FE4.Init
 	MH18:SetModes({})
-	check(rawget(FE4, "Init") ~= nil, "replace: patched right after SetModes")
+	check(FE4.Init ~= fnInitFE4, "replace: patched right after SetModes")
 	local oFE4 = FE4:new(function() end)
 	check(oFE4.sViewAddress == "coui://UIGameface/PZ2QoLFrontend.html", "replace: SetModes route gives the mod page")
 
@@ -2601,12 +2604,15 @@ do (function()
 	local A = { Run = function() return "a" end }
 	package.loaded["test.replaced18"] = A
 	require("UI2.ViewWrapper")
-	check(A.Run() == "a" and n18 == 1, "replace: first table wrapped once")
+	check(rawget(A, "Run")() == "a" and n18 == 0, "first load: not patched by the check after another module's require")
+	require("Test.Replaced18")
+	n18 = 0
+	check(A.Run() == "a" and n18 == 1, "first load: patched when its own require returns")
 	local B = setmetatable({}, { __index = A })
 	package.loaded["test.replaced18"] = B
 	require("UI2.ViewWrapper")
 	n18 = 0
-	check(B.Run() == "a" and n18 == 1 and rawget(B, "Run") == nil, "replace: a table inheriting the wrapper is not wrapped again (" .. n18 .. ")")
+	check(B.Run() == "a" and n18 == 1 and rawget(B, "Run") == nil, "replace: a table without a Run of its own is left alone (" .. n18 .. ")")
 	local C = {}
 	for k, v in pairs(A) do C[k] = v end
 	package.loaded["test.replaced18"] = C
@@ -2618,7 +2624,7 @@ do (function()
 	require("UI2.ViewWrapper")
 	require("UI2.ViewWrapper")
 	n18 = 0
-	check(D.Run() == "d" and n18 == 1, "replace: a fresh table wrapped once, however many sweeps (" .. n18 .. ")")
+	check(D.Run() == "d" and n18 == 1, "replace: a fresh table wrapped once, however many checks (" .. n18 .. ")")
 
 	-- a patch that requires a module: the next patch is not applied under it
 	local tOrder = {}
@@ -2633,10 +2639,54 @@ do (function()
 	end)
 	local E = { Run = function() tOrder[#tOrder + 1] = "game" end }
 	package.loaded["test.nested18"] = E
-	require("UI2.ViewWrapper")
+	require("Test.Nested18")
 	E.Run()
 	check(table.concat(tOrder, ",") == "p2,p1,game", "nested: both patches, in order, once each: " .. table.concat(tOrder, ","))
-	check(not Core.bApplying, "nested: not left applying")
+	check(not Core.bApplying and (Core.tQueued == nil or #Core.tQueued == 0), "nested: nothing left queued")
+
+	-- A manager's table is in package.loaded before its file has defined its
+	-- functions: module(...) registers it, then loads the manager's interface
+	-- file, whose own require runs our hooks (in game 2026-12-02 9301185 the
+	-- check patched HeatMapManager there, before Advance existed: no Kin tick)
+	local nAdv18 = 0
+	Core:AddModulePatch("Managers.MidLoad18", function(t)
+		local fn = t.Advance
+		if type(fn) ~= "function" then
+			return
+		end
+		t.Advance = function(...)
+			nAdv18 = nAdv18 + 1
+			return fn(...)
+		end
+	end)
+	local function loadMidLoad()
+		local T = {}
+		package.loaded["managers.midload18"] = T
+		require("UI2.ViewWrapper")
+		T.Advance = function() return "adv" end
+		return T
+	end
+	local fnLoad18 = function(self, sName) return loadMidLoad() end
+	local Env18 = { _LoadManagerModule = fnLoad18 }
+	package.loaded["environment.environment"] = Env18
+	require("UI2.ViewWrapper")
+	check(Env18._LoadManagerModule ~= fnLoad18, "mid-load: a new Environment table is patched")
+	local oEnv18 = setmetatable({}, { __index = Env18 })
+	local tM1 = oEnv18:_LoadManagerModule("Managers.MidLoad18")
+	nAdv18 = 0
+	check(tM1.Advance() == "adv" and nAdv18 == 1, "mid-load: a manager is patched once its file has finished (" .. nAdv18 .. ")")
+	-- the next park: loaded again into a new table, the same way
+	local tM2 = oEnv18:_LoadManagerModule("Managers.MidLoad18")
+	nAdv18 = 0
+	check(tM2 ~= tM1 and tM2.Advance() == "adv" and nAdv18 == 1, "mid-load: its new table is not patched half-built either (" .. nAdv18 .. ")")
+	-- the same, when the check that sees it half-built comes from SetModes' own requires
+	local tM3
+	local MH18b = { SetModes = function(self) tM3 = loadMidLoad() end }
+	package.loaded["gamehelpers.modehelper"] = MH18b
+	require("UI2.ViewWrapper")
+	MH18b:SetModes({})
+	nAdv18 = 0
+	check(tM3 ~= nil and tM3.Advance() == "adv" and nAdv18 == 1, "mid-load: completed table patched by the sweep after SetModes (" .. nAdv18 .. ")")
 
 	Hub.bProbeOk, Hub.sOverlayState = bProbeWas, sOverlayWas
 end)() end

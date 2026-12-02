@@ -5,7 +5,8 @@
 --  modules are patched the moment they are first loaded (ACSE style),
 --  then hands off to the feature modules. After every require, manager
 --  load and mode change it also checks the patched modules: when the
---  game has replaced a module's table, the new table is patched too.
+--  game has replaced a module's table, the new table is patched too,
+--  once it is complete.
 -----------------------------------------------------------------------
 local global   = _G
 local api      = global.api
@@ -30,20 +31,20 @@ Core.bBooted = false
 -- lower-cased module name -> list of patch functions(tModule)
 Core.tPatches = {}
 -- lower-cased module name -> the module tables already patched (weak
--- keys) -> { [i] = true for each patch applied, n = how many }. The game
--- can load a module again into a new table that replaces the first in
--- package.loaded (build 27037565: UI.Controllers.FrontEndUI is loaded
--- early in start-up, then replaced, and the main menu uses the new
--- table), so patches are tracked per table, not per name.
+-- keys) -> { [i] = true for each patch applied, n = how many }. Per
+-- table, not per name: see "Module patches" below.
 Core.tPatched = {}
 Core.tNames = {}        -- lower-cased -> the name as given
 Core.tTables = {}       -- lower-cased -> how many tables were patched
 Core.tPatchFields = {}  -- lower-cased -> [i] -> the fields patch i changed
+-- lower-cased -> the fields patches wrapped that were functions before
+Core.tShape = {}
 -- every function a patch put on a module table -> that table (weak keys)
 Core.tOurs = setmetatable({}, { __mode = "k" })
 Core.nRepatched = 0
 Core.bApplying = false
-Core.bSweepAgain = false
+Core.tQueued = {}       -- { key, table } asked for while patching
+Core.bCheckAgain = false
 
 local function trace(sMsg)
 	pcall(function() api.debug.Trace("[PZ2QoL] " .. sMsg) end)
@@ -301,6 +302,25 @@ Core.Log = function(self, sArea, sEvent, tData)
 	end)
 end
 
+-----------------------------------------------------------------------
+-- Module patches
+--
+-- A patch runs on a module's table when the module has finished loading:
+-- when require / tryrequire returns it, when Environment._LoadManagerModule
+-- returns it, in the sweeps around ModeHelper.SetModes, or at once when it
+-- is already loaded. Never earlier: module(...) puts a table in
+-- package.loaded before the file has defined its functions, and a
+-- manager's interface file (with requires of its own) loads in between.
+--
+-- The game can load a module again into a new table that replaces the
+-- first in package.loaded (build 27037565: UI.Controllers.FrontEndUI is
+-- loaded early in start-up, then replaced, and the main menu uses the new
+-- table). So patches are tracked per table, and after every require,
+-- manager load and SetModes Core looks for a new table under a name it has
+-- patched before. It patches that table once it has, as functions, every
+-- field the patches wrapped on the old one.
+-----------------------------------------------------------------------
+
 -- Register fnPatch(tModule) to run on sModuleName's table when it is
 -- loaded (now if it already is), and again on every new table that later
 -- replaces it. A patch wraps functions on the table it is given.
@@ -348,6 +368,11 @@ Core._ApplyPatch = function(self, sKey, i, fnPatch, tModule)
 		tFields = {}
 		tByPatch[i] = tFields
 	end
+	local tShape = self.tShape[sKey]
+	if tShape == nil then
+		tShape = {}
+		self.tShape[sKey] = tShape
+	end
 	local tKeep = {}
 	for k in next, tFields do
 		local tOwner = self.tOurs[tModule[k]]
@@ -363,6 +388,9 @@ Core._ApplyPatch = function(self, sKey, i, fnPatch, tModule)
 	for k, v in next, tModule do
 		if tBefore[k] ~= v then
 			tFields[k] = true
+			if type(tBefore[k]) == "function" then
+				tShape[k] = true
+			end
 			if type(v) == "function" then
 				self.tOurs[v] = tModule
 			end
@@ -380,6 +408,36 @@ Core._ApplyPatch = function(self, sKey, i, fnPatch, tModule)
 	end
 end
 
+Core._ApplyAll = function(self, sKey, tList, tModule)
+	local tSeen = self.tPatched[sKey]
+	if tSeen == nil then
+		tSeen = setmetatable({}, { __mode = "k" })
+		self.tPatched[sKey] = tSeen
+	end
+	local tDone = tSeen[tModule]
+	if tDone == nil then
+		tDone = { n = 0 }
+		tSeen[tModule] = tDone
+		self.tTables[sKey] = (self.tTables[sKey] or 0) + 1
+		if self.tTables[sKey] > 1 then
+			-- the game replaced the module's table
+			self.nRepatched = self.nRepatched + 1
+			trace("patching " .. sKey .. " again: its table was replaced (table #" .. self.tTables[sKey] .. ")")
+			self:Checkpoint("repatch_" .. string.gsub(sKey, "[^%w_]", "_"))
+			self:Log("core", "repatch", { module = sKey, table = self.tTables[sKey] })
+		end
+	end
+	for i, fnPatch in ipairs(tList) do
+		if not tDone[i] then
+			tDone[i] = true
+			tDone.n = tDone.n + 1
+			self:_ApplyPatch(sKey, i, fnPatch, tModule)
+		end
+	end
+end
+
+-- Apply sKey's pending patches to tModule, a table that has finished
+-- loading.
 Core._ApplyPatches = function(self, sKey, tModule)
 	local tList = self.tPatches[sKey]
 	if not tList or type(tModule) ~= "table" then
@@ -387,63 +445,109 @@ Core._ApplyPatches = function(self, sKey, tModule)
 	end
 	-- A patch can require a module, which runs our hooks again. Patching
 	-- then would put a later patch under an earlier one that is still
-	-- being made; leave it to the sweep after this one.
+	-- being made: queue it until this one is done.
 	if self.bApplying then
-		self.bSweepAgain = true
+		self.tQueued[#self.tQueued + 1] = { sKey, tModule }
 		return
 	end
 	self.bApplying = true
-	local bOk, sErr = pcall(function()
-		local tSeen = self.tPatched[sKey]
-		if tSeen == nil then
-			tSeen = setmetatable({}, { __mode = "k" })
-			self.tPatched[sKey] = tSeen
-		end
-		local tDone = tSeen[tModule]
-		if tDone == nil then
-			tDone = { n = 0 }
-			tSeen[tModule] = tDone
-			self.tTables[sKey] = (self.tTables[sKey] or 0) + 1
-			if self.tTables[sKey] > 1 then
-				-- the game replaced the module's table
-				self.nRepatched = self.nRepatched + 1
-				trace("patching " .. sKey .. " again: its table was replaced (table #" .. self.tTables[sKey] .. ")")
-				self:Checkpoint("repatch_" .. string.gsub(sKey, "[^%w_]", "_"))
-				self:Log("core", "repatch", { module = sKey, table = self.tTables[sKey] })
-			end
-		end
-		for i, fnPatch in ipairs(tList) do
-			if not tDone[i] then
-				tDone[i] = true
-				tDone.n = tDone.n + 1
-				self:_ApplyPatch(sKey, i, fnPatch, tModule)
-			end
-		end
-	end)
+	local bOk, sErr = pcall(self._ApplyAll, self, sKey, tList, tModule)
 	self.bApplying = false
 	if not bOk then
 		trace("patching " .. sKey .. " failed: " .. tostring(sErr))
 	end
-	if self.bSweepAgain then
-		self.bSweepAgain = false
-		self:ApplyLoadedPatches()
+	local tQueued = self.tQueued
+	if #tQueued > 0 then
+		self.tQueued = {}
+		for _, t in ipairs(tQueued) do
+			self:_ApplyPatches(t[1], t[2])
+		end
 	end
+	if self.bCheckAgain then
+		self.bCheckAgain = false
+		pcall(self.CheckReplaced, self)
+	end
+end
+
+-- Has t (a new table for sKey) every field, as a function, that our
+-- patches wrapped on an earlier table? Until then its file may still be
+-- running.
+Core._Complete = function(self, sKey, t)
+	local tShape = self.tShape[sKey]
+	if tShape == nil then
+		return true
+	end
+	for k in next, tShape do
+		if type(rawget(t, k)) ~= "function" then
+			return false
+		end
+	end
+	return true
+end
+
+-- The loaded tables that need patches. bFirst: every one (only where every
+-- load has finished: the SetModes sweeps). Otherwise only new tables for
+-- modules patched before, once complete.
+Core._Sweep = function(self, bFirst)
+	local tLoaded = global.package and global.package.loaded
+	if type(tLoaded) ~= "table" then
+		return
+	end
+	local tTodo = {}
+	for sKey, tList in global.pairs(self.tPatches) do
+		local t = tLoaded[sKey]
+		if t == nil and self.tNames[sKey] ~= nil then
+			t = tLoaded[self.tNames[sKey]]
+		end
+		if type(t) == "table" then
+			local tSeen = self.tPatched[sKey]
+			local tDone = tSeen and tSeen[t]
+			if tDone ~= nil then
+				if bFirst and tDone.n < #tList then
+					tTodo[#tTodo + 1] = { sKey, t }
+				end
+			elseif (self.tTables[sKey] or 0) > 0 then
+				if bFirst or self:_Complete(sKey, t) then
+					tTodo[#tTodo + 1] = { sKey, t }
+				end
+			elseif bFirst then
+				tTodo[#tTodo + 1] = { sKey, t }
+			end
+		end
+	end
+	for _, t in ipairs(tTodo) do
+		self:_ApplyPatches(t[1], t[2])
+	end
+end
+
+-- Apply pending patches to every module that is loaded, whichever require
+-- loaded it (and to complete new tables of modules patched before).
+Core.ApplyLoadedPatches = function(self)
+	self:_Sweep(true)
+end
+
+-- Patch any complete new table that replaced one we patched. Cheap when
+-- nothing changed: runs after every require.
+Core.CheckReplaced = function(self)
+	if self.bApplying then
+		self.bCheckAgain = true
+		return
+	end
+	self:_Sweep(false)
 end
 
 Core._InstallRequireHook = function(self)
 	local fnRequire = global.require
 	local fnTryRequire = global.tryrequire
 	local function after(sName, tModule)
-		if type(sName) == "string" then
-			if type(tModule) == "table" then
-				local sKey = string.lower(sName)
-				if self.tPatches[sKey] then
-					self:_ApplyPatches(sKey, tModule)
-				end
+		if type(sName) == "string" and type(tModule) == "table" then
+			local sKey = string.lower(sName)
+			if self.tPatches[sKey] then
+				pcall(self._ApplyPatches, self, sKey, tModule)
 			end
-			-- any load can replace another module's table: check them all
-			pcall(self.ApplyLoadedPatches, self)
 		end
+		-- any load can have replaced another module's table
+		pcall(self.CheckReplaced, self)
 		return tModule
 	end
 	global.require = function(sName, ...)
@@ -472,35 +576,12 @@ Core._PatchEnvironment = function(self, Environment)
 		if type(sName) == "string" and type(tModule) == "table" then
 			local sKey = string.lower(sName)
 			if self.tPatches[sKey] then
-				self:_ApplyPatches(sKey, tModule)
+				pcall(self._ApplyPatches, self, sKey, tModule)
 				self:Checkpoint("manager_patched_" .. sKey)
 			end
 		end
-		pcall(self.ApplyLoadedPatches, self)
+		pcall(self.CheckReplaced, self)
 		return tModule
-	end
-end
-
--- Apply pending patches to every module that is loaded, whichever require
--- loaded it, and to any new table that replaced a patched one. Runs after
--- every require, so the check is cheap when nothing changed.
-Core.ApplyLoadedPatches = function(self)
-	local tLoaded = global.package and global.package.loaded
-	if type(tLoaded) ~= "table" then
-		return
-	end
-	for sKey, tList in global.pairs(self.tPatches) do
-		local t = tLoaded[sKey]
-		if t == nil and self.tNames[sKey] ~= nil then
-			t = tLoaded[self.tNames[sKey]]
-		end
-		if type(t) == "table" then
-			local tSeen = self.tPatched[sKey]
-			local tDone = tSeen and tSeen[t]
-			if tDone == nil or tDone.n < #tList then
-				self:_ApplyPatches(sKey, t)
-			end
-		end
 	end
 end
 
@@ -532,6 +613,7 @@ Core._PatchModeHelper = function(self, ModeHelper)
 		return global.table.unpack(tResult, 1, tResult.n)
 	end
 end
+
 
 Core.Boot = function(self)
 	if self.bBooted then
