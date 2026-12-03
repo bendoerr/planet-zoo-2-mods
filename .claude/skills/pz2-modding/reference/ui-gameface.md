@@ -325,10 +325,12 @@
   component render), but it is off unless a debug input turns it on and it reports only through
   `console.log`, so it is no use in game.
 - **Row badges must not work rows out on every update** (proven in game, BEAST S12; fixed 2026-12-03).
-  - The game updates its rows' parts all the time: on the Market 90 to 135 `afterUpdate` calls a frame
-    for 9 or 10 rows, all inside rows, a countdown tick and a page turn alike.
+  - The game updates its rows' parts all the time: on the Market about 250-270 `afterUpdate` calls a
+    game frame for 9 or 10 rows (the profiler showed 90 to 135 per page frame, at 2 page frames a game
+    frame: see "The page draws at its own rate" below), all inside rows, a countdown tick and a page turn
+    alike.
   - `badges.js` worked the row out on each call: 21 DataStore reads, the strand marks, the pick, about
-    0.1 ms in game. That was 14-15 ms of every Market frame.
+    0.1 ms in game. That was about 30 ms of every Market game frame (the panel's 14-15 ms per page frame).
   - Now it remembers each row element's badge with the row's identity (name, species, price, currency,
     one gene: 5 reads). A call looks at the identity at most once a frame (the first update of the row in
     the frame, which comes from the change). Later calls only check the badge element is still in place
@@ -337,22 +339,34 @@
     10 s, or when the picks or the herd's strands change (`strandmark.js herdVersion`), all are worked
     out again.
   - Measured in the browser harness (the game's real Market page, every row's `auctionTimerSeconds` set
-    each update; 76 calls an update for 7 rows, like the game):
+    each update; 76 calls an update for 7 rows, about 11 a row, near the game's 10-14 a row per page frame):
     - DataStore reads per update: 1,512 before, 35 after (0 for further updates in the same frame);
     - the badges' time per update: 0.9-1.7 ms before, 0.1-0.2 ms after;
     - the same badges after a page turn (name and genes changed) and a price change.
 
     The game's engine is slower (a read costs about 2.8 µs in game), so the in-game gain is larger: to
     measure with a profiler build, Market tab hands off (BEAST S12 run H).
-  - **In game (BEAST S13, 0b3e0f4):** the Market tab's frame fell from 52 to 22 ms; the badges from 15.4 to
-    2.25 ms a frame, now 250 calls a frame at about 9 µs each. That rest is per-call DOM work, which a
-    desktop browser hides (its DOM reads are nearly free).
+  - **In game (BEAST S13, 0b3e0f4):** the Market tab's frame fell from 52 to 22 ms; the badges from about
+    30 to 2.25 ms per game frame (page and game both at 45 fps in that run), 250 calls a game frame at
+    about 9 µs each. That rest is per-call DOM work, which a desktop browser hides (its DOM reads are
+    nearly free).
   - **Trimmed after S13:** a call on a row already looked at this frame reads one DOM property (is the
     badge still on the row?) and the clock, nothing else. Components are mapped to their row
     (`WeakMap`), and leaf components (no child elements: the gene icons deep in the rows) are mapped to
     "no rows". The clock stays: in the harness, with animation frames stalled (a hidden page), dropping
     it left rows unlooked and their badges stale. Counted in the harness (the `parentNode` getter and
-    `querySelector*`, not `_component` reads): DOM reads per update 180 before the trim, 72 after.
+    `querySelector*`, not `_component` reads): DOM reads per update 180 before the trim, 72 after. In
+    game (BEAST S14, 91703cd): about 1.2 ms per game frame (the panel's 0.60 per page frame at 102 page fps
+    against 51), the Market tab at 19.7 ms a frame (17.3 without mods).
+- **The page draws at its own rate, not the game's** (proven, BEAST S12-S14, BEAST spec 2.76). The hub
+  page ran at 38 fps on the Market while the game ran at 19, 102 against 51, and 120-300 on Storage
+  against 60. Before PZ2QoL's fix of 2026-12-03 the profiler panel showed page JS, page rows and their
+  calls per page frame, but Frame and Lua per game frame, and took Rest of frame as game frame - Lua -
+  page JS. So page work looked half its size and Rest of frame looked bigger than it was (S12's Market:
+  35 ms of rest shown, about 19 real). `profcore.js jsPerGameFrame` now takes the page's per-frame
+  figures to game frames (x page fps / game fps); per-call figures and a row's worst frame (one page
+  frame) stay as they are. Older screenshots of the panel need that factor (the Page JS tile's "page N
+  fps").
 - `window.setTimeout` / `setInterval` / `requestAnimationFrame` can be replaced (callers look them up at
   call time). PZ2QoL wraps intervals always and timeouts/animation frames only while profiling.
 - Callback labels come from `new Error().stack` at registration (V8 format in the harness: `at fn

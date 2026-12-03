@@ -247,6 +247,32 @@ export function frameSummary(lua, js) {
     };
 }
 
+// The page draws at its own rate, not the game's: the hub page ran at 38 fps
+// on the Market while the game ran at 19, at 102 against 51, and at 120-300
+// on Storage against 60 (BEAST spec 2.76). The page's JS report is per page
+// frame; the panel's frame and Lua figures are per game frame. Subtracting
+// one from the other made "Rest of frame" too big and the page's share too
+// small (BEAST S12 read 35 ms of rest where there were about 19). So the
+// page's per-frame figures (scriptAvg, the rows' self, total and calls, the
+// groups) are taken to game frames: x page fps / game fps = x Lua's frame
+// time / the page's frame time. Per-call figures (a, m) and a row's worst
+// frame (x, one page frame) stay as they are. Without Lua frames the page's
+// frames are the frames: unchanged. Returns a copy; perGame is the factor.
+export function jsPerGameFrame(js, lua) {
+    if (!js) return js;
+    const ok = !!(lua && lua.frames > 0 && lua.wallAvg > 0 && js.frames > 0 && js.wallAvg > 0);
+    const f = ok ? lua.wallAvg / js.wallAvg : 1;
+    if (f === 1) return Object.assign({}, js, { perGame: 1 });
+    const groups = {};
+    for (const g in js.groups || {}) groups[g] = js.groups[g] * f;
+    return Object.assign({}, js, {
+        perGame: f,
+        scriptAvg: (js.scriptAvg || 0) * f,
+        rows: (js.rows || []).map(r => Object.assign({}, r, { s: r.s * f, t: r.t * f, c: r.c * f })),
+        groups,
+    });
+}
+
 // Bars for the frame strip: heights in % of capMs (the frame time that
 // fills the strip), the Lua part inside it, and whether the frame was over
 // the cap (drawn full and marked).

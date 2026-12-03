@@ -5,17 +5,18 @@
 // preact's afterUpdate hook (same tick as the game's render, so no flicker)
 // and a slow interval for freshly mounted rows.
 //
-// The game updates its rows' components all the time: on the Market 90 to
-// 135 updates a frame for 9 or 10 rows, in game (BEAST session S12), and
-// afterUpdate runs after every one. Working a badge out reads 21 DataStore
-// values, the row's strands and the market pick (about 0.1 ms in game), so
-// doing it on every update cost 14-15 ms a frame for the same answer. Now a
+// The game updates its rows' components all the time: on the Market about
+// 250 to 270 updates a game frame for 9 or 10 rows, in game (BEAST sessions
+// S12-S14), and afterUpdate runs after every one. Working a badge out reads
+// 21 DataStore values, the row's strands and the market pick (about 0.1 ms
+// in game), so doing it on every update cost about 30 ms a game frame for
+// the same answer. Now a
 // row is worked out only when its animal changes:
 //  - every update: once the row has been looked at this frame, only a check
 //    that its badge is still on the row (one DOM read; components are mapped
 //    to their row, so no DOM walk either) and a clock read. In game that was
-//    2.25 ms a frame with a context walk and another DOM read on every call
-//    (BEAST S13); those are gone from this path;
+//    2.25 ms a game frame with a context walk and another DOM read on every
+//    call (BEAST S13), about 1.2 ms without them (S14);
 //  - the first update of a row in a frame: its identity (IDENTITY: 5
 //    values). A new animal in the row, or a new context (a recycled row),
 //    works it out again. That first update comes from the data that
@@ -229,8 +230,8 @@ function showRow(host, r) {
 function updateRow(rowEl, force, look) {
     const r0 = rows.get(rowEl);
     // Looked at this frame and its badge still in place: nothing to do. Most
-    // calls end here (the game updates a row's parts 10 to 14 times a frame,
-    // 250 calls a frame on the Market, BEAST S13), so this reads one DOM
+    // calls end here (the game updates a row's parts about 25 times a game
+    // frame, 250 calls a game frame on the Market, BEAST S13), so this reads one DOM
     // property and the clock, and nothing else (no context walk). The clock
     // ends a "frame" after FRAME_MAX_MS even if animation frames stall (a
     // hidden page): without it a row would stay unlooked (seen in the

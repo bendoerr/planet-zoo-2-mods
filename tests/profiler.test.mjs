@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import {
     createAgg, newStat, aggAdd, aggEndFrame, aggReport, parseProfData, mergeRows, sortRows, filterRows,
-    fmtMs, fmtCalls, fmtPct, frameSummary, stripBars, stripCap, stackLabel, snapshotLines, groupLabel, resetStat,
+    fmtMs, fmtCalls, fmtPct, frameSummary, stripBars, stripCap, stackLabel, snapshotLines, groupLabel, resetStat, jsPerGameFrame,
 } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/profcore.js';
 
 register('./gameface-loader.mjs', import.meta.url);
@@ -116,6 +116,32 @@ test('frame summary: Lua frame time first, the rest is native', () => {
     assert.ok(near(j.wall, 20) && near(j.rest, 19) && j.lua === 0);
     assert.equal(frameSummary(null, null).source, 'none');
     assert.equal(frameSummary({ frames: 5, wallAvg: 10, luaAvg: 12 }, null).rest, 0, 'never negative');
+});
+
+test('page figures per game frame: the page draws at its own rate (BEAST spec 2.76)', () => {
+    // BEAST S12 run H: the game at 52.1 ms a frame, the page at 38 fps (26.3 ms)
+    const lua = { frames: 300, wallAvg: 52.1, luaAvg: 0.81, rows: [] };
+    const js = {
+        frames: 300, wallAvg: 26.3, scriptAvg: 16.1, groups: { 'js-mod': 15.9 },
+        rows: [{ n: 'preact afterUpdate', g: 'js-mod', s: 15.4, t: 15.4, c: 135, a: 0.114, m: 5.66, x: 41.6, k: 40500 }],
+    };
+    const f = 52.1 / 26.3;
+    const g = jsPerGameFrame(js, lua);
+    assert.ok(near(g.perGame, f), 'about 2 page frames a game frame');
+    assert.ok(near(g.scriptAvg, 16.1 * f) && near(g.groups['js-mod'], 15.9 * f));
+    assert.ok(near(g.rows[0].s, 15.4 * f) && near(g.rows[0].t, 15.4 * f) && near(g.rows[0].c, 135 * f), 'self, total and calls per game frame');
+    assert.equal(g.rows[0].a, 0.114, 'per call: unchanged');
+    assert.equal(g.rows[0].m, 5.66, 'the slowest call: unchanged');
+    assert.equal(g.rows[0].x, 41.6, "a row's worst frame stays one page frame");
+    assert.equal(js.rows[0].s, 15.4, 'the report passed in is not changed');
+    const sum = frameSummary(lua, g);
+    assert.ok(near(sum.js, 16.1 * f) && near(sum.rest, 52.1 - 0.81 - 16.1 * f), 'rest of frame from game-frame figures: about 19, not 35');
+    assert.ok(sum.rest > 18 && sum.rest < 21);
+    // the same rate: unchanged; no Lua frames: the page's frames are the only frames
+    assert.equal(jsPerGameFrame(Object.assign({}, js, { wallAvg: 52.1 }), lua).rows[0].s, 15.4);
+    assert.equal(jsPerGameFrame(js, { frames: 0 }).scriptAvg, 16.1);
+    assert.equal(jsPerGameFrame(js, null).scriptAvg, 16.1);
+    assert.equal(jsPerGameFrame(null, lua), null);
 });
 
 test('frame strip bars and scale', () => {

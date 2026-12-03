@@ -26,7 +26,7 @@ import { breadcrumb, reportError } from '/js/mods/pz2qol/errors.js';
 import { dlog, isLogEnabled } from '/js/mods/pz2qol/debuglog.js';
 import { btn, switchEl, closeButton, makeGuard, makeScroll, updateBars, scrollBoxTo } from '/js/mods/pz2qol/kinpanel.js';
 import {
-    parseProfData, mergeRows, sortRows, filterRows,
+    parseProfData, mergeRows, sortRows, filterRows, jsPerGameFrame,
     fmtMs, fmtCalls, fmtPct, frameSummary, stripBars, stripCap, snapshotLines, groupLabel,
 } from '/js/mods/pz2qol/profcore.js';
 import { J, hookAfterUpdate, installJsHooks, jsStart, jsStop, jsReport, origTimers } from '/js/mods/pz2qol/profhooks.js';
@@ -116,7 +116,8 @@ function onData(text) {
 
 function logSnapshot() {
     trigger('PZ2QoL_ProfSnapshot');
-    const js = jsReport();
+    // the page's figures per game frame, like the Lua ones (profcore.js)
+    const js = jsPerGameFrame(jsReport(), S.lua);
     const sum = frameSummary(S.lua, js);
     const rows = sortRows(mergeRows(S.lua ? S.lua.rows : [], js.rows), 's', true);
     S.snapshot = snapshotLines(sum, rows, 25);
@@ -231,7 +232,8 @@ function build() {
         'Measures script time only: game Lua (managers, components, modes, UI scripts) and this page\'s JS. '
         + 'Native engine work (simulation, pathing, animation, rendering, the GPU, the UI\'s layout and paint) '
         + 'is not visible here: it is the rest of the frame. Lua can run on a worker thread next to rendering, '
-        + 'so a small Lua share means the frame time is spent elsewhere.' });
+        + 'so a small Lua share means the frame time is spent elsewhere. The page draws at its own rate, so its '
+        + 'figures are shown per game frame (a row\'s Worst f. is one page frame).' });
     const snapBox = h('div.PZ2QoL_pfSnap.hidden');
     const foot = h('div.PZ2QoL_pfFoot', { text: '' });
 
@@ -356,7 +358,8 @@ function renderSamples(samples) {
 function render() {
     if (!ui || !S.open) return;
     const lua = S.lua;
-    const js = jsReport();
+    // the page's figures per game frame, like the Lua ones (profcore.js)
+    const js = jsPerGameFrame(jsReport(), lua);
     const caps = lua && lua.caps;
     setClass(ui.root, 'compact', S.compact);
     setText(ui.startBtn.querySelector('span'), S.running ? 'Stop' : 'Start');
@@ -381,7 +384,9 @@ function render() {
     setText(ui.tLua.value, sum.source === 'lua' ? `${fmtMs(sum.lua)} ms` : '–');
     setText(ui.tLua.sub, sum.source === 'lua' ? `${fmtPct(sum.luaPct)} of the frame · worst ${fmtMs(sum.luaMax)} ms` : '');
     setText(ui.tJs.value, js.frames > 0 ? `${fmtMs(sum.js)} ms` : '–');
-    setText(ui.tJs.sub, js.frames > 0 ? `${fmtPct(sum.jsPct)} · page ${Math.round(js.wallAvg > 0 ? 1000 / js.wallAvg : 0)} fps` : '');
+    // the page draws at its own rate: say how many page frames make a game frame
+    const perGame = js.perGame && Math.abs(js.perGame - 1) >= 0.05 ? ` (${js.perGame.toFixed(1)} a game frame)` : '';
+    setText(ui.tJs.sub, js.frames > 0 ? `${fmtPct(sum.jsPct)} · page ${Math.round(js.wallAvg > 0 ? 1000 / js.wallAvg : 0)} fps${perGame}` : '');
     setText(ui.tRest.value, sum.wall > 0 ? `${fmtMs(sum.rest)} ms` : '–');
     setText(ui.tRest.sub, sum.wall > 0 ? `${fmtPct(sum.restPct)} · native engine + GPU wait` : '');
 
