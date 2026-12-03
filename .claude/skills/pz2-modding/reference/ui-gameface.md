@@ -324,6 +324,26 @@
   group. The game also has its own UI profiler (`/js/common/core/Profile.js`, push/pop around every
   component render), but it is off unless a debug input turns it on and it reports only through
   `console.log`, so it is no use in game.
+- **Row badges must not work rows out on every update** (proven in game, BEAST S12; fixed 2026-12-03).
+  - The game updates its rows' parts all the time: on the Market 90 to 135 `afterUpdate` calls a frame
+    for 9 or 10 rows, all inside rows, a countdown tick and a page turn alike.
+  - `badges.js` worked the row out on each call: 21 DataStore reads, the strand marks, the pick, about
+    0.1 ms in game. That was 14-15 ms of every Market frame.
+  - Now it remembers each row element's badge with the row's identity (name, species, price, currency,
+    one gene: 5 reads). A call looks at the identity at most once a frame (the first update of the row in
+    the frame, which comes from the change). Later calls only check the badge element is still in place
+    (a `WeakMap` from component to row skips the DOM walk). The badge is worked out again only for a new
+    animal or context. Every 500 ms all rows are looked at (and the page's best value, the dim); every
+    10 s, or when the picks or the herd's strands change (`strandmark.js herdVersion`), all are worked
+    out again.
+  - Measured in the browser harness (the game's real Market page, every row's `auctionTimerSeconds` set
+    each update; 76 calls an update for 7 rows, like the game):
+    - DataStore reads per update: 1,512 before, 35 after (0 for further updates in the same frame);
+    - the badges' time per update: 0.9-1.7 ms before, 0.1-0.2 ms after;
+    - the same badges after a page turn (name and genes changed) and a price change.
+
+    The game's engine is slower (a read costs about 2.8 µs in game), so the in-game gain is larger: to
+    measure with a profiler build, Market tab hands off (BEAST S12 run H).
 - `window.setTimeout` / `setInterval` / `requestAnimationFrame` can be replaced (callers look them up at
   call time). PZ2QoL wraps intervals always and timeouts/animation frames only while profiling.
 - Callback labels come from `new Error().stack` at registration (V8 format in the harness: `at fn

@@ -4,19 +4,57 @@
 // drops foreign DOM children. So badges are (re)applied from two places:
 // preact's afterUpdate hook (same tick as the game's render, so no flicker)
 // and a slow interval for freshly mounted rows.
+//
+// The game updates its rows' components all the time: on the Market 90 to
+// 135 updates a frame for 9 or 10 rows, in game (BEAST session S12), and
+// afterUpdate runs after every one. Working a badge out reads 21 DataStore
+// values, the row's strands and the market pick (about 0.1 ms in game), so
+// doing it on every update cost 14-15 ms a frame for the same answer. Now a
+// row is worked out only when its animal changes:
+//  - every update: put the row's badge back if the render dropped it; no
+//    DataStore reads once the row has been looked at this frame;
+//  - the first update of a row in a frame: its identity (IDENTITY: 5
+//    values). A new animal in the row, or a new context (a recycled row),
+//    works it out again. That first update comes from the data that
+//    changed, so it sees the new animal;
+//  - every 500 ms: every row on screen looked at again (rows mounted
+//    without an update; the page's best value, taken from the rows);
+//  - every 10 s, and when the picks or the herd's strands change: every row
+//    worked out again (an animal's age and maturity aren't in its identity).
+// Measured in a browser on the game's own Market page with every row updated
+// as the game does (BEAST S12 follow-up): see the fork's skill, ui-gameface.
 import { options } from '/js/common/lib/preact.js';
 import { breederScore, geneScore, isBestValueCandidate, relevantGenes, scoreTier, valueIndex } from '/js/mods/pz2qol/scores.js';
 import { GENES, geneBars, h } from '/js/mods/pz2qol/ui.js';
-import { contextKey, MARKET_LIST_KEY, readAnimal, STORAGE_LIST_KEY } from '/js/mods/pz2qol/game.js';
+import { contextKey, get, MARKET_LIST_KEY, readAnimal, STORAGE_LIST_KEY } from '/js/mods/pz2qol/game.js';
 import { reportError } from '/js/mods/pz2qol/errors.js';
-import { rowEdge } from '/js/mods/pz2qol/strandmark.js';
+import { herdVersion, rowEdge } from '/js/mods/pz2qol/strandmark.js';
 import { strandEdgeText, strandEdgeWords } from '/js/mods/pz2qol/kinstrands.js';
-import { logPage, picksOn, rowPick } from '/js/mods/pz2qol/marketpicks.js';
+import { logPage, onPicksChanged, picksOn, rowPick } from '/js/mods/pz2qol/marketpicks.js';
 
 const ROW_SELECTOR = '.MarketAnimalListItem_root';
+// what tells one animal in a row from another (a market row's id is a page
+// slot, not the animal); the rest of the badge follows from the animal
+const IDENTITY = ['name', 'species', 'auctionPrice', 'auctionIsConservationCredits'];
+const IDENTITY_GENE = ['genetics', 'longevity'];
+const REFRESH_MS = 500;
+const REWORK_EVERY = 20;    // refreshes (10 s) between working every row out again
+
 let marketDimBelow = 0;
 let enabled = true;
 let failures = 0;
+let cachedBestId = null;
+// bumped when something every badge depends on changes: rows worked out
+// before it are worked out again when next looked at
+let generation = 0;
+let lastHerd = -1;
+let refreshes = 0;
+// row element -> { ctx, ctxKey, gen, ident, frame, a, screen, g, b, v,
+// strand, pick, cand, key, out, el }
+const rows = new WeakMap();
+// "frames": from the first look until the next animation frame
+let frameNo = 0;
+let frameOpen = false;
 
 export function setMarketDimBelow(score) {
     marketDimBelow = score;
@@ -50,8 +88,7 @@ function rowContext(rowEl) {
     return null;
 }
 
-function screenOf(ctx) {
-    const key = contextKey(ctx);
+function screenOf(key) {
     if (key.startsWith(MARKET_LIST_KEY + '/')) return 'market';
     if (key.startsWith(STORAGE_LIST_KEY + '/')) return 'storage';
     return null;
@@ -79,23 +116,54 @@ function badgeFor(host) {
     return { badge, dim };
 }
 
-function applyToRow(rowEl, bestId) {
-    const host = badgeHost(rowEl);
-    if (!host) return null;
-    const ctx = rowContext(rowEl);
-    const screen = ctx && screenOf(ctx);
-    let { badge, dim } = badgeFor(host);
-    if (!screen || !enabled) {
-        if (badge) host.removeChild(badge);
-        if (dim) host.removeChild(dim);
-        return null;
+function clearHost(host) {
+    const { badge, dim } = badgeFor(host);
+    if (badge) host.removeChild(badge);
+    if (dim) host.removeChild(dim);
+}
+
+const FRAME_MAX_MS = 100;   // a "frame" also ends after this long (animation frames can stall)
+const clock = (typeof performance !== 'undefined' && performance.now) ? () => performance.now() : () => Date.now();
+let frameAt = 0;
+let framePending = false;
+
+function endFrame() {
+    framePending = false;
+    frameOpen = false;
+}
+
+function thisFrame() {
+    const now = clock();
+    if (!frameOpen || now - frameAt > FRAME_MAX_MS) {
+        frameOpen = true;
+        frameAt = now;
+        frameNo++;
+        if (!framePending) {
+            framePending = true;
+            try {
+                requestAnimationFrame(endFrame);
+            }
+            catch (e) {
+                framePending = false;
+                frameOpen = false;
+            }
+        }
     }
+    return frameNo;
+}
+
+function identity(ctx) {
+    let s = '';
+    for (const f of IDENTITY) s += `${get(ctx, f)}|`;
+    return s + get(ctx.concat(IDENTITY_GENE), 'value');
+}
+
+// Everything the badge shows, worked out from the row: the expensive part.
+function workOut(ctx, screen) {
     const a = readAnimal(ctx);
-    const out = { a, screen, p: null };
     const g = geneScore(a);
     const b = breederScore(a);
     const v = screen == 'market' ? valueIndex(a) : null;
-    const isBest = screen == 'market' && bestId != undefined && a.id == bestId;
     // a better Vitality or Longevity strand than the herd's (strandmark.js)
     let strand = null;
     try {
@@ -108,26 +176,39 @@ function applyToRow(rowEl, bestId) {
         // no mark; the badge as before
     }
     // a market pick (experimental, off by default; marketpicks.js)
+    let p = null;
     let pick = null;
     if (screen == 'market') {
         try {
-            out.p = rowPick(ctx, a);
-            if (out.p && out.p.pick) pick = out.p;
+            p = rowPick(ctx, a);
+            if (p && p.pick) pick = p;
         }
         catch (e) {
             // no pick; the badge as before
         }
     }
-    // Rebuild only when something visible changed (rows re-render often).
-    const key = [screen, g, b, v, isBest, strand ? strand.text : '', pick ? `${pick.text}|${pick.why}` : '', ...GENES.map(x => a.genes[x.id])].join('|');
+    const key = [screen, g, b, v, strand ? strand.text : '', pick ? `${pick.text}|${pick.why}` : '', ...GENES.map(x => a.genes[x.id])].join('|');
+    return { a, screen, g, b, v, strand, pick, key, cand: screen == 'market' && isBestValueCandidate(a), out: { a, screen, p }, el: null };
+}
+
+// Puts the row's badge (and dim) on its host as the data says. Only builds
+// elements when what the badge shows has changed.
+function showRow(host, r) {
+    let { badge, dim } = badgeFor(host);
+    const isBest = r.screen == 'market' && cachedBestId != undefined && r.a.id == cachedBestId;
+    const key = isBest ? `${r.key}|best` : r.key;
     if (!badge || badge.__key != key) {
-        const fresh = buildBadge(a, screen, g, b, v, isBest, strand, pick);
-        fresh.__key = key;
+        let fresh = r.el && r.el.__key == key ? r.el : null;
+        if (!fresh) {
+            fresh = buildBadge(r.a, r.screen, r.g, r.b, r.v, isBest, r.strand, r.pick);
+            fresh.__key = key;
+        }
         if (badge) host.replaceChild(fresh, badge);
         else host.appendChild(fresh);
         badge = fresh;
     }
-    const shouldDim = screen == 'market' && marketDimBelow > 0 && (g == null || g < marketDimBelow);
+    r.el = badge;
+    const shouldDim = r.screen == 'market' && marketDimBelow > 0 && (r.g == null || r.g < marketDimBelow);
     if (shouldDim && !dim) {
         dim = document.createElement('div');
         dim.className = 'PZ2QoL_dim';
@@ -136,7 +217,47 @@ function applyToRow(rowEl, bestId) {
     else if (!shouldDim && dim) {
         host.removeChild(dim);
     }
-    return out;
+}
+
+// A row's badge: from the cache while its animal is the same, looked at
+// (IDENTITY) at most once a frame. force: work it out again regardless.
+function updateRow(rowEl, force) {
+    let r0 = rows.get(rowEl);
+    // looked at this frame, same context, its badge still in place: nothing
+    // to do (most calls: the game updates a row's parts 10-14 times a frame)
+    if (!force && r0 && enabled && r0.gen === generation && r0.frame === frameNo && frameOpen && clock() - frameAt <= FRAME_MAX_MS
+        && r0.el && r0.host && r0.el.parentNode === r0.host && r0.host.parentNode && rowContext(rowEl) === r0.ctx) {
+        return r0;
+    }
+    const host = badgeHost(rowEl);
+    if (!host) return null;
+    const ctx = enabled ? rowContext(rowEl) : null;
+    let r = r0;
+    // the same context array as last time: no string work
+    const ctxKey = r && ctx && r.ctx === ctx ? r.ctxKey : (ctx ? contextKey(ctx) : '');
+    const screen = ctx ? screenOf(ctxKey) : null;
+    if (!screen) {
+        clearHost(host);
+        rows.delete(rowEl);
+        return null;
+    }
+    const frame = thisFrame();
+    const same = r && r.ctxKey === ctxKey && r.gen === generation;
+    if (force || !same || r.frame !== frame) {
+        const ident = identity(ctx);
+        if (force || !same || r.ident !== ident) {
+            r = workOut(ctx, screen);
+            r.ctxKey = ctxKey;
+            r.gen = generation;
+            r.ident = ident;
+            rows.set(rowEl, r);
+        }
+        r.frame = frame;
+    }
+    r.ctx = ctx;
+    r.host = host;
+    showRow(host, r);
+    return r;
 }
 
 // strand: { text ('Long6', 'Vit6 Long5+'), words } when it carries a better strand
@@ -158,33 +279,40 @@ function buildBadge(a, screen, g, b, v, isBest, strand = null, pick = null) {
         pick && h('div.PZ2QoL_badgePickWhy', { text: pick.why }));
 }
 
-function bestValueId(rows) {
+// The page's best value for money, from what the rows have worked out.
+function bestValueId(list) {
     let best = null;
     let bestValue = -1;
-    for (const rowEl of rows) {
-        const ctx = rowContext(rowEl);
-        if (!ctx || screenOf(ctx) != 'market') continue;
-        const a = readAnimal(ctx);
-        if (!isBestValueCandidate(a)) continue;
-        const v = valueIndex(a);
-        if (v > bestValue) {
-            bestValue = v;
-            best = a.id;
+    for (const r of list) {
+        if (r.screen != 'market' || !r.cand) continue;
+        if (r.v > bestValue) {
+            bestValue = r.v;
+            best = r.a.id;
         }
     }
     return best;
 }
 
-let cachedBestId = null;
 export function refreshBadges() {
     try {
-        const rows = Array.from(document.querySelectorAll(ROW_SELECTOR));
-        cachedBestId = bestValueId(rows);
-        const market = [];
-        for (const rowEl of rows) {
-            const r = applyToRow(rowEl, cachedBestId);
-            if (r && r.screen == 'market') market.push(r);
+        refreshes++;
+        const herd = herdVersion();
+        if (herd !== lastHerd || refreshes % REWORK_EVERY == 0) {
+            lastHerd = herd;
+            generation++;
         }
+        const seen = [];
+        for (const rowEl of document.querySelectorAll(ROW_SELECTOR)) {
+            const r = updateRow(rowEl, false);
+            if (r) seen.push([rowEl, r]);
+        }
+        // the page's best value, and the dim (its setting may have changed)
+        cachedBestId = bestValueId(seen.map(x => x[1]));
+        for (const [rowEl, r] of seen) {
+            const host = badgeHost(rowEl);
+            if (host) showRow(host, r);
+        }
+        const market = seen.filter(x => x[1].screen == 'market').map(x => x[1].out);
         if (market.length && picksOn()) logPage(market);
         failures = 0;
     }
@@ -197,12 +325,21 @@ export function refreshBadges() {
 }
 
 // Rows affected by a component update: rows inside it, or the row that
-// contains it (e.g. when only the row's ListItem re-rendered).
+// contains it (e.g. when only the row's ListItem re-rendered). A component
+// inside a row is remembered with its element, so its next updates find the
+// row without walking the DOM.
+const rowOfComponent = new WeakMap(); // component -> { base, list: [row element] }
 function rowsUnder(component) {
     const base = component && component.base;
     if (!base || !base.querySelectorAll) return [];
+    const known = rowOfComponent.get(component);
+    if (known && known.base === base) return known.list;
     for (let n = base, i = 0; n && i < 8; n = n.parentNode, i++) {
-        if (n.classList && n.classList.contains('MarketAnimalListItem_root')) return [n];
+        if (n.classList && n.classList.contains('MarketAnimalListItem_root')) {
+            const list = [n];
+            rowOfComponent.set(component, { base, list });
+            return list;
+        }
     }
     return base.querySelectorAll(ROW_SELECTOR);
 }
@@ -214,12 +351,17 @@ export function installBadges() {
         if (!enabled) return;
         try {
             for (const rowEl of rowsUnder(component)) {
-                applyToRow(rowEl, cachedBestId);
+                updateRow(rowEl, false);
             }
         }
         catch (e) {
             // the interval pass reports persistent failures
         }
     };
-    setInterval(refreshBadges, 500);
+    // the picks switched on or off, or their mode changed: every row again
+    onPicksChanged(() => {
+        generation++;
+        refreshBadges();
+    });
+    setInterval(refreshBadges, REFRESH_MS);
 }

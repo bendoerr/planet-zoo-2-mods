@@ -39,6 +39,7 @@ const FACTS_MS = 60000;
 
 let lastPublished = null;
 let decoded = { raw: null, zoo: '', best: new Map(), mk: null, facts: new Map() };
+let herdChanges = 0;         // herdVersion(): bumped when decoded changes
 let lastReread = 0;
 let lastParkReread = 0;
 let lastFacts = { at: 0, zoo: '', text: '' };
@@ -117,10 +118,24 @@ function herdPref() {
     }
     const v = getPref(HERD_PREF);
     const raw = v && typeof v === 'object' ? `${v.z}|${v.sp}` : '';
-    if (raw !== decoded.raw) decoded = Object.assign(decoded, { raw, zoo: v && v.z ? String(v.z) : '', best: decodeHerdBest(v && v.sp) });
+    if (raw !== decoded.raw) {
+        decoded = Object.assign(decoded, { raw, zoo: v && v.z ? String(v.z) : '', best: decodeHerdBest(v && v.sp) });
+        herdChanges++;
+    }
     const mk = v && typeof v === 'object' && typeof v.mk === 'string' ? v.mk : '';
-    if (mk !== decoded.mk) Object.assign(decoded, { mk, facts: decodeMarketFacts(mk) });
+    if (mk !== decoded.mk) {
+        Object.assign(decoded, { mk, facts: decodeMarketFacts(mk) });
+        herdChanges++;
+    }
     return decoded;
+}
+
+// A number that changes whenever the herd's kept strands or market facts do,
+// so a row badge worked out from them knows to work itself out again
+// (badges.js keeps each row's badge until its animal or this changes).
+export function herdVersion() {
+    herdPref();
+    return herdChanges;
 }
 
 // The herd's best for a species: { best: { S, L }, zoo } or null.
