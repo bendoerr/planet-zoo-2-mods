@@ -14,7 +14,7 @@
 // autosave button, then the Breeding button, then itself, when the alert
 // buttons above leave no room.
 import { autosaveCard, getAutosaveSummary, installAutosave, onAutosave } from '/js/mods/pz2qol/autosave.js';
-import { isLogEnabled } from '/js/mods/pz2qol/debuglog.js';
+import { isProfilerAvailable } from '/js/mods/pz2qol/profiler.js';
 import { breadcrumb, reportError } from '/js/mods/pz2qol/errors.js';
 import { h, icon, setClass, setText } from '/js/mods/pz2qol/ui.js';
 
@@ -187,8 +187,8 @@ function place() {
     const room = alerts ? tools.top - alerts.bottom - 4 : Infinity;
     setClass(saveBtn, 'displayNone', false);
     setClass(breedBtn, 'displayNone', false);
-    // the script profiler is a developer tool: debug builds only
-    setClass(profBtn, 'displayNone', isLogEnabled() !== true);
+    // the script profiler is a developer tool: debug and profiler builds only
+    setClass(profBtn, 'displayNone', !isProfilerAvailable());
     setClass(dock, 'displayNone', false);
     if (dock.getBoundingClientRect().height > room) setClass(profBtn, 'displayNone', true);
     if (dock.getBoundingClientRect().height > room) {

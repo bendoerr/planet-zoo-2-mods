@@ -479,6 +479,13 @@ function tick() {
 
 // ------------------------------------------------------------ open/close
 
+// A debug or profiler build: Lua's profiler answered (it is loaded only
+// there), or the debug log is on. Release builds: false, no button, no key.
+let luaProfiler = false;
+export function isProfilerAvailable() {
+    return luaProfiler || isLogEnabled() === true;
+}
+
 export function isProfilerOpen() {
     return S.open;
 }
@@ -523,6 +530,7 @@ export function installProfiler() {
     breadcrumb(hooked ? 'prof_hooks' : 'prof_hooks_failed');
     try {
         if (typeof engine !== 'undefined') engine.on('PZ2QoL_ProfData', text => {
+            luaProfiler = true;
             try {
                 onData(text);
             }
@@ -537,8 +545,8 @@ export function installProfiler() {
     try {
         document.addEventListener('keydown', e => {
             if (e.ctrlKey && e.shiftKey && (e.key === 'P' || e.key === 'p' || e.keyCode === 80)) {
-                // debug builds only (a release build has no Lua profiler)
-                if (isLogEnabled() !== true) return;
+                // debug and profiler builds only (a release build has no Lua profiler)
+                if (!isProfilerAvailable()) return;
                 e.stopPropagation();
                 toggleProfiler();
             }
@@ -546,6 +554,25 @@ export function installProfiler() {
     }
     catch (e) {
         // no keyboard
+    }
+    // ask whether Lua has a profiler: it attaches when the view is ready,
+    // so ask every 2 s for 30 s or until it answers
+    try {
+        if (typeof engine !== 'undefined') {
+            let asks = 0;
+            const timers = origTimers();
+            const id = (timers.setInterval || setInterval).call(window, () => {
+                asks++;
+                if (luaProfiler || asks > 15) {
+                    (timers.clearInterval || clearInterval).call(window, id);
+                    return;
+                }
+                trigger('PZ2QoL_ProfHello');
+            }, 2000);
+        }
+    }
+    catch (e) {
+        // no engine
     }
     try {
         if (typeof window !== 'undefined') window.PZ2QoL_profiler = { open: openProfiler, close: closeProfiler, toggle: toggleProfiler, state: () => S, js: () => jsReport() };

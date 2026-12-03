@@ -1,12 +1,16 @@
 """Build the PZ2QoL content pack.
 
-usage: python build_pz2qol.py --cobra-tools <dir> [--python <exe>] [--out <dir>] [--install <game dir>]
+usage: python build_pz2qol.py --cobra-tools <dir> [--python <exe>] [--out <dir>] [--install <game dir>] [--profiler]
 
 Produces <out>/PZ2QoL/:
   Manifest.xml
   Main.ovl            Lua (plain text; the game compiles it at load)
   UI/PZ2QoLUI.ovl     UI overlay: a .ppuipkg with our HTML/JS/CSS
 Every OVL is extracted again afterwards and compared with the sources.
+
+--profiler adds the script profiler (clock button, Ctrl+Shift+P) to a normal
+build: Main.ovl gets one more file, pz2qol.buildflags.lua, which Core reads at
+boot. No DLLs and no debug log (that is --debug-trace, which needs MSVC).
 """
 import argparse
 import filecmp
@@ -28,6 +32,16 @@ MANIFEST = """<ContentPack version="1">
   <Version>1</Version>
   <Type>Game</Type>
 </ContentPack>
+"""
+
+
+BUILD_FLAGS = """-----------------------------------------------------------------------
+--  PZ2QoL.BuildFlags: written by tools/build_pz2qol.py --profiler.
+--  Only profiler builds have this file; Core reads it at boot.
+-----------------------------------------------------------------------
+local BuildFlags = module(...)
+
+BuildFlags.bProfiler = true
 """
 
 
@@ -88,10 +102,9 @@ def ovl_extract(args, ovl, out_dir):
     run([args.python, os.path.join(args.cobra_tools, "ovl_tool_cmd.py"), "extract", ovl, "-o", out_dir])
 
 
-def verify_main(args, ovl, tmp):
+def verify_main(args, ovl, tmp, src):
     out = os.path.join(tmp, "verify_main")
     ovl_extract(args, ovl, out)
-    src = os.path.join(MOD_SRC, "Main")
     for name in sorted(os.listdir(src)):
         got = os.path.join(out, name.lower())
         if not os.path.exists(got) or not filecmp.cmp(os.path.join(src, name), got, shallow=False):
@@ -157,6 +170,8 @@ def main():
     p.add_argument("--install", help="game folder; copies the pack to <game>/Win64/ovldata/PZ2QoL")
     p.add_argument("--debug-trace", action="store_true",
                    help="add dbg/cp_*.dll checkpoint tracers; the game then writes dbg/trace.log")
+    p.add_argument("--profiler", action="store_true",
+                   help="add the script profiler (clock button, Ctrl+Shift+P) without the debug DLLs")
     args = p.parse_args()
 
     dest = os.path.join(args.out, PACK)
@@ -165,7 +180,14 @@ def main():
     os.makedirs(os.path.join(dest, "UI"))
     with tempfile.TemporaryDirectory() as tmp:
         main_ovl = os.path.join(dest, "Main.ovl")
-        ovl_new(args, os.path.join(MOD_SRC, "Main"), main_ovl)
+        main_src = os.path.join(MOD_SRC, "Main")
+        if args.profiler:
+            main_src = os.path.join(tmp, "main_src")
+            shutil.copytree(os.path.join(MOD_SRC, "Main"), main_src)
+            with open(os.path.join(main_src, "pz2qol.buildflags.lua"), "w", newline="\n") as f:
+                f.write(BUILD_FLAGS)
+            print("  profiler build: pz2qol.buildflags.lua added")
+        ovl_new(args, main_src, main_ovl)
 
         ui_src = os.path.join(tmp, "ui_src")
         os.makedirs(ui_src)
@@ -179,7 +201,7 @@ def main():
         if args.debug_trace:
             build_trace(dest, tmp)
         print("built", dest)
-        verify_main(args, main_ovl, tmp)
+        verify_main(args, main_ovl, tmp, main_src)
         verify_ui(args, ui_ovl, tmp)
 
     if args.install:

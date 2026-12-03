@@ -56,6 +56,9 @@ Core.Trace = trace
 -- In a normal build loadlib finds nothing and this is a no-op.
 Core.sTraceDir = ".\\Win64\\ovldata\\PZ2QoL\\dbg\\"
 Core.bTrace = false
+-- The script profiler: debug builds, and builds made with --profiler
+-- (tools/build_pz2qol.py adds PZ2QoL.BuildFlags with bProfiler = true)
+Core.bProfiler = false
 Core.tTraced = {}
 Core.Checkpoint = function(self, sName)
 	if not self.bTrace or self.tTraced[sName] then
@@ -623,13 +626,20 @@ Core.Boot = function(self)
 	pcall(function()
 		self.bTrace = global.package.loadlib(self.sTraceDir .. "cp_boot.dll", "*") ~= nil
 	end)
+	self.bProfiler = self.bTrace
+	pcall(function()
+		local tFlags = global.tryrequire("PZ2QoL.BuildFlags")
+		if type(tFlags) == "table" and tFlags.bProfiler == true then
+			self.bProfiler = true
+		end
+	end)
 	self:_InstallRequireHook()
 	self:Checkpoint("require_hook")
 	self:AddModulePatch("Environment.Environment", function(t) self:_PatchEnvironment(t) end)
 	self:AddModulePatch("GameHelpers.ModeHelper", function(t) self:_PatchModeHelper(t) end)
 	for _, sFeature in ipairs({ "PZ2QoL.Errors", "PZ2QoL.Hub", "PZ2QoL.MarketPeek", "PZ2QoL.Lister", "PZ2QoL.PlayerStore", "PZ2QoL.Kin", "PZ2QoL.Guards", "PZ2QoL.SaveTrace", "PZ2QoL.BoxTrace", "PZ2QoL.BoxRelease", "PZ2QoL.Autosave", "PZ2QoL.StorageSend", "PZ2QoL.TradeJump", "PZ2QoL.StorageFetch", "PZ2QoL.Profiler" }) do
-		-- the script profiler is a developer tool: debug builds only
-		if sFeature ~= "PZ2QoL.Profiler" or self.bTrace then
+		-- the script profiler is a developer tool: debug and profiler builds only
+		if sFeature ~= "PZ2QoL.Profiler" or self.bProfiler then
 			local bOk, sErr = pcall(function()
 				global.require(sFeature):Init(self)
 			end)
