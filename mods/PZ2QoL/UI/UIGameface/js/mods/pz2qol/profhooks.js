@@ -6,7 +6,11 @@
 //    its data binding, are one row). engine.off with the caller's own
 //    function still removes it (the wrapper is looked up);
 //  - setInterval: always wrapped (few, labelled from the registration
-//    stack); setTimeout and requestAnimationFrame only while profiling.
+//    stack); setTimeout and requestAnimationFrame only while profiling;
+//  - preact's options.afterUpdate (hookAfterUpdate): every function set on
+//    it is wrapped as it is set. Mods hang code there that runs inside the
+//    game's own renders (PZ2QoL's score badges, on every row the game
+//    redraws), which run as promise jobs and are otherwise invisible here.
 // A wrapper only times while J.on; otherwise it calls straight through.
 // Errors pass through unchanged (try/finally).
 import { createAgg, newStat, aggAdd, aggEndFrame, aggReport, stackLabel } from '/js/mods/pz2qol/profcore.js';
@@ -189,6 +193,34 @@ function hookTimers() {
             });
         };
     }
+}
+
+// preact's afterUpdate hook (the game's preact: options.afterUpdate(component,
+// ...) after each component update). Whatever is set on it from now on is
+// wrapped as it is set, labelled from the setter's stack, so a chain of
+// hooks (each calling the one it replaced) times every link, nested. The
+// options object comes from the caller, so node can test this without the
+// game's preact. Returns whether it is hooked.
+export function hookAfterUpdate(options) {
+    if (!options || typeof options !== 'object') return false;
+    if (options.__pz2qolProf) return true;
+    const wrap = (fn, loc) => {
+        if (typeof fn !== 'function') return fn;
+        const label = labelFor('preact afterUpdate', '', fn, loc);
+        const s = statFor(label.key, label.name, label.group);
+        return function (...args) {
+            return timed(s, fn, this, args);
+        };
+    };
+    let current = wrap(options.afterUpdate, null);
+    Object.defineProperty(options, 'afterUpdate', {
+        configurable: true,
+        enumerable: true,
+        get() { return current; },
+        set(fn) { current = wrap(fn, where()); },
+    });
+    Object.defineProperty(options, '__pz2qolProf', { value: true });
+    return true;
 }
 
 // Returns whether the engine's handlers are hooked.

@@ -295,7 +295,7 @@ replace it). Then:
 
 ## Script profiler (2026-10-19)
 
-- **Debug builds only** (from 3.2.1): `Core.Boot` skips `PZ2QoL.Profiler` unless `Core.bTrace`, and the JS hides the dock button and ignores Ctrl+Shift+P unless `isLogEnabled()` (`hudlauncher.js`, `profiler.js`). Its JS `engine.on` hooks still install (they only time while it runs).
+- **Debug and profiler builds only** (from 3.2.1; `--profiler` from 447aa37): `Core.Boot` skips `PZ2QoL.Profiler` unless `Core.bTrace` or `PZ2QoL.BuildFlags.bProfiler` (`tools/build_pz2qol.py --profiler` writes `pz2qol.buildflags.lua`), and the JS hides the park dock button and the hub toolbars' clock button (`bars.js`) and ignores Ctrl+Shift+P until Lua's profiler answers `PZ2QoL_ProfHello` or the debug log is on (`isProfilerAvailable`, `profiler.js`). Its JS hooks (`engine.on`, timers, preact's `options.afterUpdate`) still install in every build (they only time while it runs). In the hub, use the toolbar button: Ctrl+Shift+P did nothing there in game (`ui-gameface.md`, script profiler).
 
 In-game frame-time breakdown by script (`pz2qol.profiler.lua`, `profiler.js`; details in
 `lua-runtime.md` "Per-frame entry points"). Off until the player presses Start; Stop, closing the

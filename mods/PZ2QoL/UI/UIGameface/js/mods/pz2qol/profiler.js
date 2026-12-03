@@ -1,12 +1,16 @@
-// Script profiler panel (park HUD dock button, or Ctrl+Shift+P on any mod
-// page). Shows which scripts take time each frame:
+// Script profiler panel (park HUD dock button, the clock button on the
+// hub's Market and Storage toolbars, or Ctrl+Shift+P on any mod page; the
+// key did nothing in Animal Trading & Storage in game, BEAST S10, so the hub
+// has its button). Shows which scripts take time each frame:
 //  - Lua: the game's managers, components, modes, world/game scripts, hub
 //    screens and PZ2QoL's own Lua, timed by pz2qol.profiler.lua and sent
 //    here as PZ2QoL_ProfData every 0.5 s while it runs;
 //  - JS on this page: engine.on handlers (game UI and PZ2QoL, including
 //    the DataStore change callbacks that drive the game UI's data binding,
-//    as one row), setInterval callbacks, and setTimeout /
-//    requestAnimationFrame callbacks registered while it runs.
+//    as one row), setInterval callbacks, setTimeout /
+//    requestAnimationFrame callbacks registered while it runs, and the
+//    functions hung on preact's afterUpdate (PZ2QoL's score badges run
+//    there, inside every row the game redraws).
 // Off by default; Start turns both sides on, Stop or closing the panel
 // turns them off (Lua puts every function back). Pure timing.
 //
@@ -14,7 +18,9 @@
 // rendering, the GPU, Gameface's own layout and paint). That is the rest
 // of the frame. The JS hooks only see handlers registered after this page
 // started (the game's own early handlers are missed) and never Preact's
-// renders, which run as promise jobs.
+// renders themselves, which run as promise jobs (only the afterUpdate
+// functions inside them).
+import { options as preactOptions } from '/js/common/lib/preact.js';
 import { h, setText, setClass, clear } from '/js/mods/pz2qol/ui.js';
 import { breadcrumb, reportError } from '/js/mods/pz2qol/errors.js';
 import { dlog, isLogEnabled } from '/js/mods/pz2qol/debuglog.js';
@@ -23,7 +29,7 @@ import {
     parseProfData, mergeRows, sortRows, filterRows,
     fmtMs, fmtCalls, fmtPct, frameSummary, stripBars, stripCap, snapshotLines, groupLabel,
 } from '/js/mods/pz2qol/profcore.js';
-import { J, installJsHooks, jsStart, jsStop, jsReport, origTimers } from '/js/mods/pz2qol/profhooks.js';
+import { J, hookAfterUpdate, installJsHooks, jsStart, jsStop, jsReport, origTimers } from '/js/mods/pz2qol/profhooks.js';
 
 const RENDER_MS = 500;
 const HELLO_MS = 1500;
@@ -528,6 +534,13 @@ export function installProfiler() {
     installed = true;
     const hooked = installJsHooks();
     breadcrumb(hooked ? 'prof_hooks' : 'prof_hooks_failed');
+    // before the features hang their code on it (main.js installs this first)
+    try {
+        if (!hookAfterUpdate(preactOptions)) breadcrumb('prof_after_update_failed');
+    }
+    catch (e) {
+        J.hookError = J.hookError || `afterUpdate: ${String((e && e.message) || e)}`;
+    }
     try {
         if (typeof engine !== 'undefined') engine.on('PZ2QoL_ProfData', text => {
             luaProfiler = true;

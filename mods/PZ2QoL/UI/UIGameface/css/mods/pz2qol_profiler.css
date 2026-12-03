@@ -13,6 +13,15 @@
 }
 .PZ2QoL_pf .hidden, .PZ2QoL_pf.hidden { display: none; }
 
+/* the clock button at the right end of the hub's Market and Storage
+   toolbars (bars.js): profiler and debug builds only, so "off" until Lua's
+   profiler has answered */
+.PZ2QoL_btn.PZ2QoL_profBtn { flex-shrink: 0; margin: 0.2rem 0 0.2rem 0.5rem; padding: 0 0.55rem; }
+.PZ2QoL_btn.PZ2QoL_profBtn .PZ2QoL_icon { margin-right: 0; }
+.PZ2QoL_btn.PZ2QoL_profBtn.on { background-color: var(--qol-olive); }
+.PZ2QoL_btn.PZ2QoL_profBtn.on .PZ2QoL_icon { filter: var(--white-filter); }
+.PZ2QoL_btn.PZ2QoL_profBtn.off { display: none; }
+
 .PZ2QoL_pf {
   position: fixed;
   z-index: 56;

@@ -315,7 +315,15 @@
   row: "DataStore change callbacks"). The C++ side (`GetDataStore` bound object) is invisible.
 - **Preact re-renders can't be hooked from outside:** the game's Preact 8 fork defers `rerender` with
   `Promise.resolve().then` inside the module (`/js/common/lib/preact.js`), and ES module bindings are
-  read-only. Their cost only shows as the page frame interval.
+  read-only. Their cost only shows as the page frame interval. **One part can:** the exported
+  `options` object is a plain object, and `renderComponent` calls `options.afterUpdate(component, …)`
+  after every component update. Mods hang code there (PZ2QoL's score badges run on every row the game
+  redraws), so `profhooks.js hookAfterUpdate` puts a setter on `options.afterUpdate` before the
+  features load and wraps whatever is set (labelled from the setter's stack; a chain of hooks times
+  each link). Harness proven 2026-12-03: "preact afterUpdate (badges.js installBadges)" in the PZ2QoL
+  group. The game also has its own UI profiler (`/js/common/core/Profile.js`, push/pop around every
+  component render), but it is off unless a debug input turns it on and it reports only through
+  `console.log`, so it is no use in game.
 - `window.setTimeout` / `setInterval` / `requestAnimationFrame` can be replaced (callers look them up at
   call time). PZ2QoL wraps intervals always and timeouts/animation frames only while profiling.
 - Callback labels come from `new Error().stack` at registration (V8 format in the harness: `at fn
@@ -324,4 +332,12 @@
   a second there.
 - PZ2QoL's profiler panel (`profiler.js`, `pz2qol_profiler.css`, `.PZ2QoL_pf`): a fixed panel on the
   right (54rem, top 5.5rem, bottom 8rem) so the park stays visible; opened from the park dock's fourth
-  button (`IconTime`, dropped first when the dock has no room) or Ctrl+Shift+P on any mod page.
+  button (`IconTime`, dropped first when the dock has no room), in the hub from the clock button at
+  the right end of the Market and Storage toolbars (`bars.js`, `.PZ2QoL_profBtn`, hidden until Lua's
+  profiler answers), or Ctrl+Shift+P on any mod page. **The key did nothing in Animal Trading &
+  Storage** (proven, BEAST session S10, 2026-12-03, a `--profiler` build: the page knew of the
+  profiler, as Lua sends its data to every PZ2QoL page). Whether key events reach a game page at all
+  without a focused text field is a **guess**: the game's own UI takes keys through the engine's
+  input contexts (`Input.onInput`), its DOM `keydown` listeners run only in the Coherent player, and
+  BEAST's X13 found a mod's own view got keys only while its text field had focus. So every
+  profiler entry point in game is a button.

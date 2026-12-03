@@ -906,7 +906,7 @@ The mod is a folder in the game's data directory:
 
 - **Build:** `python tools/build_pz2qol.py --cobra-tools <cobra-tools checkout> --python <python with cobra-tools deps>`
 - **Build and install:** add `--install "<Planet Zoo 2 folder>"`.
-- **Profiler build:** add `--profiler`: a normal build plus the script profiler (the clock button on the park HUD, Ctrl+Shift+P on any mod page). Off until you press Start.
+- **Profiler build:** add `--profiler`: a normal build plus the script profiler (the clock button on the park HUD and at the right end of the hub's Market and Storage toolbars; Ctrl+Shift+P on any mod page where keys reach it). Off until you press Start.
 - **Update:** copy the new `Win64` folder over the old one (Replace).
 - **Uninstall:** delete `Win64\ovldata\PZ2QoL`. No game files are modified. The only thing the
   mod writes is its own small `PZ2QoL` entry in your player profile (`Saves\player`: habitat

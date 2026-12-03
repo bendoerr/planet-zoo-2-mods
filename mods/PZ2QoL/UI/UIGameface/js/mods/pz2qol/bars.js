@@ -16,6 +16,7 @@ import { panelApi, speciesName, trunc } from '/js/mods/pz2qol/kinpanel.js';
 import { toggleGeneNames } from '/js/mods/pz2qol/renamer.js';
 import { onKinSettings } from '/js/mods/pz2qol/kin.js';
 import { onPicksChanged, pageSummary, picksMode, picksOn, setPicksMode, setPicksOn } from '/js/mods/pz2qol/marketpicks.js';
+import { isProfilerAvailable, isProfilerOpen, toggleProfiler } from '/js/mods/pz2qol/profiler.js';
 
 const SCORE_STEPS = [0, 50, 60, 70, 80, 90];
 const KEEP_STEPS = [1, 2, 3, 4];
@@ -104,6 +105,27 @@ export function collapser(bar, key, title) {
     return toggle;
 }
 
+// The script profiler's button (profiler and debug builds only; profiler.js):
+// the hub page has no dock like the park's, and Ctrl+Shift+P did nothing in
+// Animal Trading & Storage in game (BEAST S10), so both toolbars carry it.
+// Hidden until Lua's profiler has answered (a release build never does).
+function profilerButton() {
+    const b = h('div.PZ2QoL_btn.PZ2QoL_profBtn.off', {
+        title: 'Script profiler: which scripts take time each frame. Opens the panel; Start there.',
+        onClick: safe('Script profiler', () => {
+            toggleProfiler();
+            syncProfilerButton(b);
+        }),
+    }, icon('IconTime', 'brown', 'sm'));
+    return b;
+}
+
+function syncProfilerButton(b) {
+    if (!b) return;
+    setClass(b, 'off', !isProfilerAvailable());
+    setClass(b, 'on', isProfilerOpen());
+}
+
 // ---------------------------------------------------------------- market
 
 function applyMarketPreset(preset) {
@@ -158,6 +180,8 @@ function buildMarketBar() {
     bar.appendChild(h('div.PZ2QoL_expandOnly', null, presets, reset, h('div.PZ2QoL_divider'), dim, pickGroup));
     bar.appendChild(h('div.PZ2QoL_flex1'));
     bar.appendChild(h('div.PZ2QoL_statsCol', null, pickSwitch, prices));
+    bar.__prof = profilerButton();
+    bar.appendChild(bar.__prof);
     let lastCount = -1;
     bar.__updateSummary = () => {
         if (picksOn()) {
@@ -260,6 +284,8 @@ function buildStorageBar() {
             if (desk) desk.open();
         }),
     }, icon('IconTrade', 'brown', 'sm'), h('span', { text: 'Market desk' }))));
+    bar.__prof = profilerButton();
+    bar.appendChild(bar.__prof);
 
     const sync = () => {
         const f = getStorageFilters();
@@ -380,6 +406,7 @@ function place() {
             s.bar.style.width = `${Math.round(r.width - 16)}px`;
             // reading every stored animal is not free; once a second is plenty
             if (tick % 4 == 1 || !s.bar.__shown) s.bar.__updateSummary();
+            syncProfilerButton(s.bar.__prof);
             s.bar.__shown = true;
             // reserve room for the bar plus the lister panel below it (storage)
             let bottom = s.bar.getBoundingClientRect().bottom;

@@ -255,3 +255,49 @@ test('page hooks: handlers are wrapped, still removable, and timed only while on
     J.on = false;
     delete globalThis.engine;
 });
+
+test("preact afterUpdate: what is set on it is wrapped, a chain still runs, timed only while on", async () => {
+    const P = await import('../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/profhooks.js');
+    const { J } = P;
+    const opts = {};
+    assert.equal(P.hookAfterUpdate(opts), true, 'hooked');
+    assert.equal(P.hookAfterUpdate(opts), true, 'hooking twice is harmless');
+    assert.equal(opts.afterUpdate, undefined, 'nothing set yet: the game calls nothing');
+    assert.equal(P.hookAfterUpdate(null), false, 'no options object');
+
+    // a mod chains onto what was there, as badges.js does
+    const seen = [];
+    const first = (c, prev) => seen.push(['first', c, prev]);
+    opts.afterUpdate = first;
+    assert.notEqual(opts.afterUpdate, first, 'the hook holds a wrapper');
+    const previous = opts.afterUpdate;
+    opts.afterUpdate = function (c, ...rest) {
+        previous.call(this, c, ...rest);
+        seen.push(['second', c]);
+    };
+    J.on = false;
+    opts.afterUpdate('row1', 'p1');
+    assert.deepEqual(seen, [['first', 'row1', 'p1'], ['second', 'row1']], 'both run, in order, with the arguments');
+    const ours = () => [...J.stats.values()].filter(s => s.name.startsWith('preact afterUpdate'));
+    assert.ok(ours().length >= 1, 'a row for the hook');
+    for (const s of ours()) assert.equal(s.fc, 0, 'nothing timed while off');
+
+    J.on = true;
+    J.depth = 0;
+    opts.afterUpdate('row2');
+    J.on = false;
+    assert.ok(ours().some(s => s.fc >= 1), 'timed while on');
+    assert.ok(ours().every(s => s.group === 'js-mod' || s.group === 'js-game'));
+    assert.equal(J.depth, 0, 'nesting closed');
+
+    // an error passes through unchanged and the nesting recovers
+    opts.afterUpdate = () => { throw new Error('bad hook'); };
+    J.on = true;
+    assert.throws(() => opts.afterUpdate('x'), /bad hook/);
+    assert.equal(J.depth, 0);
+    J.on = false;
+
+    // cleared: the game sees no hook again
+    opts.afterUpdate = undefined;
+    assert.equal(opts.afterUpdate, undefined);
+});
