@@ -344,6 +344,15 @@
 
     The game's engine is slower (a read costs about 2.8 µs in game), so the in-game gain is larger: to
     measure with a profiler build, Market tab hands off (BEAST S12 run H).
+  - **In game (BEAST S13, 0b3e0f4):** the Market tab's frame fell from 52 to 22 ms; the badges from 15.4 to
+    2.25 ms a frame, now 250 calls a frame at about 9 µs each. That rest is per-call DOM work, which a
+    desktop browser hides (its DOM reads are nearly free).
+  - **Trimmed after S13:** a call on a row already looked at this frame reads one DOM property (is the
+    badge still on the row?) and the clock, nothing else. Components are mapped to their row
+    (`WeakMap`), and leaf components (no child elements: the gene icons deep in the rows) are mapped to
+    "no rows". The clock stays: in the harness, with animation frames stalled (a hidden page), dropping
+    it left rows unlooked and their badges stale. Counted in the harness (the `parentNode` getter and
+    `querySelector*`, not `_component` reads): DOM reads per update 180 before the trim, 72 after.
 - `window.setTimeout` / `setInterval` / `requestAnimationFrame` can be replaced (callers look them up at
   call time). PZ2QoL wraps intervals always and timeouts/animation frames only while profiling.
 - Callback labels come from `new Error().stack` at registration (V8 format in the harness: `at fn

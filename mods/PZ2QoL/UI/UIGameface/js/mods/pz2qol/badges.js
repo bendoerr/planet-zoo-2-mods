@@ -11,8 +11,11 @@
 // values, the row's strands and the market pick (about 0.1 ms in game), so
 // doing it on every update cost 14-15 ms a frame for the same answer. Now a
 // row is worked out only when its animal changes:
-//  - every update: put the row's badge back if the render dropped it; no
-//    DataStore reads once the row has been looked at this frame;
+//  - every update: once the row has been looked at this frame, only a check
+//    that its badge is still on the row (one DOM read; components are mapped
+//    to their row, so no DOM walk either) and a clock read. In game that was
+//    2.25 ms a frame with a context walk and another DOM read on every call
+//    (BEAST S13); those are gone from this path;
 //  - the first update of a row in a frame: its identity (IDENTITY: 5
 //    values). A new animal in the row, or a new context (a recycled row),
 //    works it out again. That first update comes from the data that
@@ -221,12 +224,21 @@ function showRow(host, r) {
 
 // A row's badge: from the cache while its animal is the same, looked at
 // (IDENTITY) at most once a frame. force: work it out again regardless.
-function updateRow(rowEl, force) {
-    let r0 = rows.get(rowEl);
-    // looked at this frame, same context, its badge still in place: nothing
-    // to do (most calls: the game updates a row's parts 10-14 times a frame)
-    if (!force && r0 && enabled && r0.gen === generation && r0.frame === frameNo && frameOpen && clock() - frameAt <= FRAME_MAX_MS
-        && r0.el && r0.host && r0.el.parentNode === r0.host && r0.host.parentNode && rowContext(rowEl) === r0.ctx) {
+// look: the 500 ms pass, which never takes the fast path (so a stalled
+// animation frame can't leave a row unlooked).
+function updateRow(rowEl, force, look) {
+    const r0 = rows.get(rowEl);
+    // Looked at this frame and its badge still in place: nothing to do. Most
+    // calls end here (the game updates a row's parts 10 to 14 times a frame,
+    // 250 calls a frame on the Market, BEAST S13), so this reads one DOM
+    // property and the clock, and nothing else (no context walk). The clock
+    // ends a "frame" after FRAME_MAX_MS even if animation frames stall (a
+    // hidden page): without it a row would stay unlooked (seen in the
+    // harness). A row recycled to another animal later in the same frame
+    // shows it at its next look (its next update in a later frame, or the
+    // 500 ms pass).
+    if (!force && !look && r0 !== undefined && r0.frame === frameNo && frameOpen && r0.gen === generation && enabled
+        && r0.el !== null && r0.el.parentNode === r0.host && clock() - frameAt <= FRAME_MAX_MS) {
         return r0;
     }
     const host = badgeHost(rowEl);
@@ -303,7 +315,7 @@ export function refreshBadges() {
         }
         const seen = [];
         for (const rowEl of document.querySelectorAll(ROW_SELECTOR)) {
-            const r = updateRow(rowEl, false);
+            const r = updateRow(rowEl, false, true);
             if (r) seen.push([rowEl, r]);
         }
         // the page's best value, and the dim (its setting may have changed)
@@ -329,17 +341,28 @@ export function refreshBadges() {
 // inside a row is remembered with its element, so its next updates find the
 // row without walking the DOM.
 const rowOfComponent = new WeakMap(); // component -> { base, list: [row element] }
+const NO_ROWS = [];
 function rowsUnder(component) {
-    const base = component && component.base;
-    if (!base || !base.querySelectorAll) return [];
+    if (!component) return NO_ROWS;
+    // a component seen before, with the same element: no DOM reads
+    const base = component.base;
     const known = rowOfComponent.get(component);
-    if (known && known.base === base) return known.list;
+    if (known !== undefined && known.base === base) return known.list;
+    if (!base || !base.querySelectorAll) return NO_ROWS;
     for (let n = base, i = 0; n && i < 8; n = n.parentNode, i++) {
         if (n.classList && n.classList.contains('MarketAnimalListItem_root')) {
             const list = [n];
             rowOfComponent.set(component, { base, list });
             return list;
         }
+    }
+    // a leaf (no child elements) can't hold rows: remembered, so its next
+    // updates cost nothing. These are mostly the gene icons deep inside the
+    // rows (Icon_root IconBadge_icon, more than 8 levels down), which update
+    // with the rest of their row; 28 of an update's 76 calls in the harness.
+    if (base.childElementCount === 0) {
+        rowOfComponent.set(component, { base, list: NO_ROWS });
+        return NO_ROWS;
     }
     return base.querySelectorAll(ROW_SELECTOR);
 }
@@ -350,8 +373,9 @@ export function installBadges() {
         if (previous) previous.call(this, component, ...rest);
         if (!enabled) return;
         try {
-            for (const rowEl of rowsUnder(component)) {
-                updateRow(rowEl, false);
+            const list = rowsUnder(component);
+            for (let i = 0; i < list.length; i++) {
+                updateRow(list[i], false, false);
             }
         }
         catch (e) {
