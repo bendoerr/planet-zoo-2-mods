@@ -112,11 +112,12 @@ export async function hud(page, ctx) {
         facts.closed = (await stripText(page)) === '';
         if (!facts.closed) problems.push('the strip stayed after Close');
 
-        // 4. Rename (owner, 2026-12-06), in the "N selected" pill: one typed
-        // name for the selected lions only; a cheat name is never offered;
-        // Clear empties the plan
-        const rlink = page.locator('.PZ2QoL_kb .PZ2QoL_kbSel .PZ2QoL_kbLink', { hasText: /^Rename$/ });
-        if ((await rlink.count()) !== 0) problems.push('Rename shown with nothing selected');
+        // 4. Rename (owner, 2026-12-06), a header button beside Gene names:
+        // one typed name for the selected lions, or for every lion in the
+        // park when none are selected; a cheat name is never offered
+        const rlink = page.locator('.PZ2QoL_kb .PZ2QoL_kpMainHead .PZ2QoL_kpBtn', { hasText: /^Rename$/ });
+        facts.renameButton = await rlink.count();
+        if (facts.renameButton !== 1) problems.push(`header Rename button: ${facts.renameButton}`);
         const pick = facts.setup.lions.slice(1, 3);
         for (const id of pick) {
             await page.evaluate(i => {
@@ -125,8 +126,8 @@ export async function hud(page, ctx) {
             }, id);
             await page.waitForTimeout(200);
         }
-        facts.renameLink = await rlink.count();
-        if (facts.renameLink !== 1) problems.push(`Rename in the selection pill: ${facts.renameLink}`);
+        facts.pillLinks = await page.locator('.PZ2QoL_kb .PZ2QoL_kbSel .PZ2QoL_kbLink').allInnerTexts();
+        if (facts.pillLinks.join('|') !== 'Clear') problems.push(`selection pill links: ${facts.pillLinks.join('|')}`);
         await click(rlink);
         await page.waitForTimeout(300);
         facts.nameEmpty = await stripText(page);
@@ -141,6 +142,17 @@ export async function hud(page, ctx) {
         facts.namePlan = await stripText(page);
         facts.nameFocused = await page.evaluate(() => document.activeElement === document.querySelector('.PZ2QoL_kb input.PZ2QoL_kbNameInput'));
         await ctx.shot(page, 'kgn_3_rename');
+        // the fullest head (two buttons, the selection, the habitat hint):
+        // nothing past its edge, the species name readable
+        facts.head = await page.evaluate(() => {
+            const head = document.querySelector('.PZ2QoL_kb .PZ2QoL_kpMainHead.kb');
+            const title = head && head.querySelector('.PZ2QoL_kpMainTitles');
+            if (!head || !title) return null;
+            const hr = head.getBoundingClientRect();
+            const over = Array.from(head.children).map(c => Math.round(c.getBoundingClientRect().right - hr.right)).filter(x => x > 1);
+            return { over, title: Math.round(title.getBoundingClientRect().width), h: Math.round(hr.height) };
+        });
+        if (!facts.head || facts.head.over.length || facts.head.title < 120) problems.push(`board head layout: ${JSON.stringify(facts.head)}`);
         if (!/2 selected animals get the name "Pride Keeper"/.test(facts.namePlan) || !/Rename 2/.test(facts.namePlan)) problems.push(`rename plan: ${facts.namePlan.slice(0, 240)}`);
         if (!facts.nameFocused) problems.push('the name box lost the focus while typing');
         const asked = await page.evaluate(() => window.__kgn.asks.length);
@@ -152,13 +164,32 @@ export async function hud(page, ctx) {
         facts.nameAsks = await page.evaluate(n => window.__kgn.asks.slice(n), asked);
         if (JSON.stringify(facts.nameAsks.map(a => a.id).sort()) !== JSON.stringify(pick.map(String).sort()) || facts.nameAsks.some(a => a.name !== 'Pride Keeper')) problems.push(`rename asks: ${JSON.stringify(facts.nameAsks)}`);
         await click(page.locator('.PZ2QoL_kb .PZ2QoL_kbGeneNames .PZ2QoL_kpBtn', { hasText: /^Close$/ }));
-        // opened again, then Clear: the strip asks for a selection
-        await click(rlink);
-        await page.waitForTimeout(300);
+        // nothing selected: one click renames every lion in the park
         await click(page.locator('.PZ2QoL_kb .PZ2QoL_kbSel .PZ2QoL_kbLink', { hasText: /^Clear$/ }));
         await page.waitForTimeout(300);
-        facts.nameCleared = await stripText(page);
-        if (!/Select the animals to rename on the board/.test(facts.nameCleared) || /Rename \d/.test(facts.nameCleared)) problems.push(`rename after Clear: ${facts.nameCleared.slice(0, 200)}`);
+        await click(rlink);
+        await page.waitForTimeout(300);
+        await page.locator('.PZ2QoL_kb input.PZ2QoL_kbNameInput').fill('');
+        await page.waitForTimeout(500);
+        facts.allEmpty = await stripText(page);
+        const lionCount = facts.setup.lions.length;
+        if (!facts.allEmpty.includes(`Type the new name for all ${lionCount} Lion in the park`)) problems.push(`rename all, no name yet: ${facts.allEmpty.slice(0, 200)}`);
+        await page.locator('.PZ2QoL_kb input.PZ2QoL_kbNameInput').fill('Pride');
+        await page.waitForTimeout(500);
+        facts.allPlan = await stripText(page);
+        await ctx.shot(page, 'kgn_4_rename_all');
+        const m = /(\d+) Lion in the park get(?:s)? the name "Pride"/.exec(facts.allPlan);
+        const allN = m ? Number(m[1]) : 0;
+        if (allN !== lionCount || !facts.allPlan.includes(`Rename ${allN}`)) problems.push(`rename all plan: ${facts.allPlan.slice(0, 240)}`);
+        const asked2 = await page.evaluate(() => window.__kgn.asks.length);
+        await click(page.locator('.PZ2QoL_kb .PZ2QoL_kbGeneNames .PZ2QoL_kpBtn', { hasText: new RegExp(`^Rename ${allN}$`) }));
+        for (let i = 0; i < 80; i++) {
+            if (new RegExp(`Renamed ${allN} of ${allN}`).test(await stripText(page))) break;
+            await page.waitForTimeout(100);
+        }
+        facts.allAsks = await page.evaluate(n => window.__kgn.asks.slice(n), asked2);
+        const allIds = facts.allAsks.map(a => a.id).sort();
+        if (JSON.stringify(allIds) !== JSON.stringify(facts.setup.lions.map(String).sort()) || facts.allAsks.some(a => a.name !== 'Pride')) problems.push(`rename all asks: ${JSON.stringify(facts.allAsks)}`);
         await click(page.locator('.PZ2QoL_kb .PZ2QoL_kbGeneNames .PZ2QoL_kpBtn', { hasText: /^Close$/ }));
     }
     finally {

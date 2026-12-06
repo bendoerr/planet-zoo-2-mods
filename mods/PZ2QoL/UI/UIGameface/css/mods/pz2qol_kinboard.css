@@ -104,18 +104,23 @@
 
 /* board head */
 .PZ2QoL_kpMainHead.kb { margin-bottom: 0.5rem; }
+/* the species name and count never squeeze to a sliver (Rename joined the head, 2026-12-06) */
+.PZ2QoL_kb .PZ2QoL_kpMainHead.kb .PZ2QoL_kpMainTitles { min-width: 9rem; }
 .PZ2QoL_kbHeadPills { flex-shrink: 0; align-items: center; }
-.PZ2QoL_kbSel { flex-shrink: 0; align-items: center; margin-left: 0.6rem; padding: 0 0.6rem; height: 1.6rem; border-radius: 0.8rem; background-color: rgba(89, 105, 67, 0.14); color: var(--qol-olive); font-size: 0.8rem; font-weight: bold; }
+.PZ2QoL_kbSel { flex-shrink: 0; align-items: center; margin-left: 0.4rem; padding: 0 0.6rem; height: 1.6rem; border-radius: 0.8rem; background-color: rgba(89, 105, 67, 0.14); color: var(--qol-olive); font-size: 0.8rem; font-weight: bold; }
 .PZ2QoL_kbLink { margin-left: 0.5rem; cursor: pointer; text-decoration: underline; }
+/* these give way first: they wrap to two lines when the head is full */
 .PZ2QoL_kbLock, .PZ2QoL_kbDestState {
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 6rem;
   align-items: center;
-  height: 1.6rem;
-  margin-left: 0.6rem;
-  padding: 0 0.65rem;
+  min-height: 1.6rem;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.65rem;
   border-radius: 0.8rem;
   font-size: 0.74rem;
-  white-space: nowrap;
+  line-height: 0.9rem;
+  white-space: normal;
   background-color: var(--qol-chip);
   color: var(--qol-ink-soft);
 }

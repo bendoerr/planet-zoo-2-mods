@@ -466,10 +466,11 @@ by them:
   A strip under the header says what would change; **Rename N** renames them one at a time, the
   same way as typing a name in the animal's info panel. Exhibit animals are left alone.
 
-**Rename** (under **Gene names** in the storage toolbar, and **Rename** in the Species board's
-"N selected" pill): one name you type, for several animals at once.
+**Rename** (under **Gene names** in the storage toolbar, and beside **Gene names** in the Species
+board's header): one name you type, for several animals at once.
 - Storage: the animals **ticked** in the storage list. Species board: the animals **selected** on
-  the board (click a card, Shift+click for more).
+  the board (click a card, Shift+click for more), or, with none selected, all of that species in
+  the park (as Gene names).
 - Type the name in the box: at most 30 characters, no "|". A card (storage) or strip (board) says
   how many get it, with a few examples, and **Rename N**. Nothing is renamed until you press it;
   animals already called that are left alone.

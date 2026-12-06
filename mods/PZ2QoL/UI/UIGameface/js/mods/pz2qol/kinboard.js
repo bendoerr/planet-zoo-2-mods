@@ -561,13 +561,11 @@ function renderBoard(model, dest) {
     if (S.selected.size) {
         right.push(h('div.PZ2QoL_kbSel', null,
             h('span', { text: `${S.selected.size} selected` }),
-            // Rename: one name you type for them (the strip under the header)
-            h('div.PZ2QoL_kbLink', { title: 'Give the selected animals one name you type', onClick: guard('Rename', toggleFixedName) }, h('span', { text: 'Rename' })),
             h('div.PZ2QoL_kbLink', { onClick: guard('Clear selection', () => { S.selected.clear(); renderAll(); }) }, h('span', { text: 'Clear' }))));
     }
     if (run.running) right.push(h('div.PZ2QoL_kbLock', { text: 'A plan is running: the board is locked' }));
-    else if (S.destLoading && !destKnown()) right.push(h('div.PZ2QoL_kbDestState', { text: 'Asking the game which habitats suit them…' }));
-    else if (!destKnown()) right.push(h('div.PZ2QoL_kbDestState.unknown', { text: 'Habitats not checked yet: any habitat accepts a planned move' }));
+    else if (S.destLoading && !destKnown()) right.push(h('div.PZ2QoL_kbDestState', { text: 'Checking habitats…', title: 'Asking the game which habitats suit them.' }));
+    else if (!destKnown()) right.push(h('div.PZ2QoL_kbDestState.unknown', { text: 'Habitats not checked yet', title: 'Until the game says which habitats suit them, any habitat accepts a planned move.' }));
     el.appendChild(h('div.PZ2QoL_kpMainHead.kb', null,
         h('div.PZ2QoL_kpMainTitles', null,
             h('div.PZ2QoL_kpMainTitle', { text: trunc(speciesName(S.species), 30) }),
@@ -579,6 +577,10 @@ function renderBoard(model, dest) {
         btn('Gene names', 'IconGenetics', toggleGeneNames, {
             cls: S.genes && S.genes.species === S.species && S.genes.kind !== 'name' ? 'on' : '',
             title: 'Gene names: rename this species\' animals in the park to gene score, breeder score, name, Vitality and Longevity ("7987 Monifa 5858"). Shows what would change first; nothing is renamed until you press Rename.',
+        }),
+        btn('Rename', 'IconEditName', toggleFixedName, {
+            cls: S.genes && S.genes.species === S.species && S.genes.kind === 'name' ? 'on' : '',
+            title: 'Rename: give one name you type to the animals selected on the board, or to all of this species in the park when none are selected. Shows what would change first; nothing is renamed until you press Rename.',
         }),
         right));
     const genes = geneNamesEl(model);
@@ -649,8 +651,9 @@ function toggleGeneNames() {
 }
 
 // Rename (owner, 2026-12-06): the same strip and run, but one name the
-// player types, for the animals selected on the board (renamecore.js
-// planFixedNames). The game's rename cheats are never sent.
+// player types (renamecore.js planFixedNames), for the animals selected on
+// the board, or for all of the species in the park when none are selected
+// (one click, like Gene names). The game's rename cheats are never sent.
 function toggleFixedName() {
     toggleRenameStrip('name');
 }
@@ -665,10 +668,14 @@ function toggleRenameStrip(kind) {
     renderAll();
 }
 
-// The selected animals of this species, and what Rename would do with them.
+// The selected animals of this species (all of it in the park when none are
+// selected), and what Rename would do with them.
 function fixedNamePlan(model) {
-    const picked = Array.from(S.selected).map(id => model.animals.get(String(id))).filter(a => a && a.species === S.species && !a.exhibit);
-    return Object.assign(planFixedNames(picked.map(a => ({ id: a.id, name: a.name })), x => x.name, S.nameInput ? S.nameInput.value : ''), { selected: picked.length });
+    const own = a => a && a.species === S.species && !a.exhibit;
+    let picked = Array.from(S.selected).map(id => model.animals.get(String(id))).filter(own);
+    const all = !picked.length;
+    if (all) picked = Array.from(model.animals.values()).filter(own);
+    return Object.assign(planFixedNames(picked.map(a => ({ id: a.id, name: a.name })), x => x.name, S.nameInput ? S.nameInput.value : ''), { count: picked.length, all });
 }
 
 // Rename's name box: built once, kept across renders.
@@ -695,12 +702,14 @@ function fixedNameParts(model, close) {
     const n = plan.items.length;
     const cheat = !!plan.name && isCheatName(plan.name);
     const parts = [h('div.PZ2QoL_kbGeneField', null, h('span', { text: 'New name' }), nameBox())];
+    const name = speciesName(S.species);
+    const who = plan.all ? `${name} in the park` : `selected animal${n === 1 ? '' : 's'}`;
     let text;
-    if (!plan.selected) text = 'Select the animals to rename on the board: click a card, Shift+click for more.';
-    else if (!plan.name) text = `Type the new name for the ${plan.selected} selected.`;
+    if (!plan.count) text = `No ${name} in the park to rename.`;
+    else if (!plan.name) text = plan.all ? `Type the new name for all ${plan.count} ${name} in the park, or select some on the board first.` : `Type the new name for the ${plan.count} selected.`;
     else if (cheat) text = `"${plan.name}" is one of the game's cheat names; pick another.`;
-    else if (!n) text = `Nothing to rename: the ${plan.selected} selected are called "${plan.name}" already.`;
-    else text = `${n} selected animal${n === 1 ? '' : 's'} get${n === 1 ? 's' : ''} the name "${plan.name}".`;
+    else if (!n) text = `Nothing to rename: ${plan.all ? `all ${plan.count} ${name} in the park` : `the ${plan.count} selected`} are called "${plan.name}" already.`;
+    else text = `${n} ${who} get${n === 1 ? "s" : ""} the name "${plan.name}".`;
     parts.push(h(`div.PZ2QoL_kbGeneText${cheat ? '.warn' : ''}`, { text }));
     if (n && !cheat && plan.same) parts.push(h('div.PZ2QoL_kbGeneSoft', { text: `Left as they are: ${plan.same} called that already.` }));
     if (!cheat) for (const i of plan.items.slice(0, 3)) parts.push(h('div.PZ2QoL_kbGeneRow', { text: `${i.from} → ${i.to}`, title: `${i.from} → ${i.to}` }));
