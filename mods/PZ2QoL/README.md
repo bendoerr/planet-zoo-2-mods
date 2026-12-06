@@ -466,6 +466,16 @@ by them:
   A strip under the header says what would change; **Rename N** renames them one at a time, the
   same way as typing a name in the animal's info panel. Exhibit animals are left alone.
 
+**Rename** (under **Gene names** in the storage toolbar, and **Rename** in the Species board's
+"N selected" pill): one name you type, for several animals at once.
+- Storage: the animals **ticked** in the storage list. Species board: the animals **selected** on
+  the board (click a card, Shift+click for more).
+- Type the name in the box: at most 30 characters, no "|". A card (storage) or strip (board) says
+  how many get it, with a few examples, and **Rename N**. Nothing is renamed until you press it;
+  animals already called that are left alone.
+- One at a time, the same way as Gene names. In the park, the game's rename cheats (MeggieB,
+  DaveyT and the rest) are never sent: the strip says so and offers no Rename.
+
 **Error banner** at the top of the screen. It shows:
 - **Franchise server errors**, with names and hints, e.g. "Server error: NotEnoughCC: Not enough
   Conservation Credits". The game only reacts to "server unreachable"; the market and storage
@@ -542,9 +552,14 @@ storage toolbar; listing only starts when you click **Sell**):
   with time left, juvenile, being moved...), filters (sex, age, fertility, rating, a gene range;
   More filters: per-gene ranges, keep the best N per sex, pregnant, storage tag, Kin, price, name),
   **Tick all shown** (never the animals tagged Keep);
-  on the right the run: how many, the total asked, duration (longest or the game's default), the
-  price offset and pause, **List N animals**, progress, Stop, and **Retry** for the ones that did not
-  go through.
+  on the right the run: how many, the total asked, the price, duration (longest or the game's
+  default), the price offset and pause, **List N animals**, progress, Stop, and **Retry** for the
+  ones that did not go through.
+  - **Price**: **Recommended** (each animal at its recommended price, with the offset) or **Fixed**
+    (every ticked animal at the price you type, in CC; the button says "List N animals at P CC").
+    A fixed price needs no market price check and ignores the offset. The game's price limits
+    still apply per animal: a price outside them is listed at the nearest one the game allows, and
+    the row says so ("game N").
 
 **Zoo management, Animals list** (in parks): a filter bar over the game's Animals panel.
 - **Habitat** picker, **sex** and **age** (segmented), **Pregnant**, **Alpha**, **Contra**

@@ -31,6 +31,8 @@ plays `GUI_Cheat_Activated`. Each cheat is bound to a rename type from the nativ
 - UI limits don't block any: info panel max 30 chars, management list 1024; only `|` is rejected
   (`InputFieldBase.js:225`).
 - Effects are native; whether they change what Franchise sends to the server is unknown.
+- PZ2QoL never sends them: its park rename (`pz2qol.kin.lua` `Kin.Rename`, the Species board's Gene names and
+  Rename) refuses these names, lower-cased and exact, `daveyt#rrggbb` too (`renamecore.js` `isCheatName` on the page).
 - Unused Planet Coaster 2 leftovers in the same file, no callers: `MaximiseXYBoundary`,
   `MaximiseZBoundary`, `SetSpawnRates`, `SetCoasterFriction`.
 

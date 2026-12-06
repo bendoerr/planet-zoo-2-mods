@@ -442,6 +442,42 @@ export async function frontend(page, ctx) {
         facts.retryTicked = await page.evaluate(() => document.querySelectorAll('.PZ2QoL_mdRow.on').length);
         if (facts.retryTicked !== 1) problems.push(`Retry ticked ${facts.retryTicked}`);
 
+        // 3b. Price: Fixed (owner, 2026-12-06): the ticked one at a price typed
+        // in; no offset and no market check while Fixed; back to Recommended after
+        const sideFacts = () => page.evaluate(() => {
+            const side = document.querySelector('.PZ2QoL_mdSide');
+            const list = side && side.querySelector('.PZ2QoL_kpBtn.primary');
+            const input = side && side.querySelector('input.PZ2QoL_mdFixedInput');
+            return {
+                list: list ? list.innerText.trim() : '', disabled: !!list && list.classList.contains('disabled'),
+                total: ((side && side.querySelector('.PZ2QoL_mdTotal')) || {}).innerText || '',
+                offset: !!(side && side.querySelector('.PZ2QoL_offset')), check: !!(side && side.querySelector('.PZ2QoL_mdPriceCheck')),
+                input: !!input, focused: !!input && document.activeElement === input,
+            };
+        });
+        await click(page.locator('.PZ2QoL_mdSide .PZ2QoL_mdSegItem[data-value="fixed"]'));
+        await page.waitForTimeout(300);
+        facts.fixed = { empty: await sideFacts() };
+        if (!facts.fixed.empty.input || !facts.fixed.empty.disabled || facts.fixed.empty.offset || facts.fixed.empty.check || !/Type the price/.test(facts.fixed.empty.total)) problems.push(`fixed, no price yet: ${JSON.stringify(facts.fixed.empty)}`);
+        await page.locator('.PZ2QoL_mdSide input.PZ2QoL_mdFixedInput').fill('1,500');
+        await page.waitForTimeout(800);
+        facts.fixed.typed = await sideFacts();
+        await ctx.shot(page, 'md_3b_fixed');
+        if (!/^List 1 animal at 1,?500 CC/.test(facts.fixed.typed.list) || facts.fixed.typed.disabled || !/1,?500 CC asked \(1,?500 each\)/.test(facts.fixed.typed.total)) problems.push(`fixed, typed: ${JSON.stringify(facts.fixed.typed)}`);
+        if (!facts.fixed.typed.focused) problems.push('the price box lost the focus while typing');
+        const jobsFixed = await page.evaluate(() => window.__md.jobs.length);
+        await click(page.locator('.PZ2QoL_mdSide .PZ2QoL_kpBtn', { hasText: /^List 1 animal at/ }));
+        for (let i = 0; i < 80; i++) {
+            if (await page.evaluate(b => window.__md.jobs.length > b && !window.__md.running, jobsFixed)) break;
+            await page.waitForTimeout(150);
+        }
+        facts.fixed.job = await page.evaluate(b => { const j = window.__md.jobs[b]; return j ? j.items.map(it => it.price) : null; }, jobsFixed);
+        if (JSON.stringify(facts.fixed.job) !== JSON.stringify(['1500'])) problems.push(`fixed job prices: ${JSON.stringify(facts.fixed.job)}`);
+        await click(page.locator('.PZ2QoL_mdSide .PZ2QoL_mdSegItem[data-value="recommended"]'));
+        await page.waitForTimeout(300);
+        facts.fixed.back = await sideFacts();
+        if (facts.fixed.back.input || !facts.fixed.back.offset) problems.push(`back to Recommended: ${JSON.stringify(facts.fixed.back)}`);
+
         // 4. Stop during a run
         await page.evaluate(() => { window.__md.stepMs = 400; window.__md.refuseNth = 0; });
         await click(page.locator('.PZ2QoL_mdSpecies[data-species=""]'));

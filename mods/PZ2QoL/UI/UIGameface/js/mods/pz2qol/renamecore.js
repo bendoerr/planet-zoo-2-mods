@@ -87,6 +87,47 @@ export function planRenames(animals, nameOf = a => a.name) {
     return out;
 }
 
+// ------------------------------------------------- a name of the player's
+// The second rename option (owner, 2026-12-06): one name the player types,
+// for every ticked (storage) or selected (Species board) animal.
+
+// The typed name as the game takes it: no "|" or control characters,
+// single spaces, at most 30 characters. '' when nothing is left.
+export function typedName(raw) {
+    const s = String(raw == undefined ? '' : raw).replace(/\s/g, ' ').replace(/[|\u0000-\u001f\u007f]/g, '').replace(/ +/g, ' ').trim();
+    return s.slice(0, NAME_MAX).trim();
+}
+
+// The game's rename cheats (managers.cheatmanager.lua; the pz2-modding
+// skill's cheats-and-debug.md): a habitat animal renamed to one of these,
+// lower-cased and exact, runs it, Franchise included. Never sent from the
+// park (pz2qol.kin.lua Rename refuses them too); the hub's storage rename
+// sends no rename message.
+const CHEAT_NAMES = new Set(['meggieb', 'emmak', 'daveyt', 'phillycam', 'montsec', 'gemmaw', 'kilians', 'davebamber', 'selenam', 'jayc']);
+
+export function isCheatName(name) {
+    const s = String(name == undefined ? '' : name).toLowerCase();
+    return CHEAT_NAMES.has(s) || /^daveyt#[0-9a-f]{6}$/.test(s);
+}
+
+// What a click would rename to the typed name: { name, items: [{ a, from,
+// to }], same (have that name already) }. nameOf(a): the name as the game
+// shows it ('' when unreadable: still renamed).
+export function planFixedNames(animals, nameOf, raw) {
+    const to = typedName(raw);
+    const out = { name: to, items: [], same: 0 };
+    if (!to) return out;
+    for (const a of animals || []) {
+        const from = String(nameOf(a) ?? '').trim();
+        if (from === to) {
+            out.same++;
+            continue;
+        }
+        out.items.push({ a, from: from || 'animal', to });
+    }
+    return out;
+}
+
 // The engine's job (pz2qol.lister.lua, mode "rename"): "v1 <paceMs> rename",
 // then "<guid> <key> <name>" per animal, the name percent-encoded (no
 // spaces). rows: [{ guid, key, to }]; rows without a usable id are left out.

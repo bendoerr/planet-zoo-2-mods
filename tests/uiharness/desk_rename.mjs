@@ -206,6 +206,56 @@ export async function frontend(page, ctx) {
         if (!facts.closed || !/Nothing to rename among the animals shown/.test(facts.again)) problems.push(`closed ${facts.closed}; again: ${facts.again.slice(0, 160)}`);
         await click(page.locator('.PZ2QoL_rename .PZ2QoL_btn', { hasText: /^Close$/ }));
 
+        // 5. Rename (the chip under Gene names): one typed name for the ticked
+        // animals only; nothing ticked first, then rows 3 and 4 ticked
+        const rbtn = page.locator('.PZ2QoL_bar.storage .PZ2QoL_renameBtn');
+        facts.renameBtn = { count: await rbtn.count(), text: (await rbtn.first().innerText().catch(() => '')).trim() };
+        if (facts.renameBtn.count !== 1 || facts.renameBtn.text !== 'Rename') problems.push(`rename button: ${JSON.stringify(facts.renameBtn)}`);
+        await click(rbtn);
+        await page.waitForTimeout(400);
+        facts.nameEmpty = await page.evaluate(() => (document.querySelector('.PZ2QoL_rename') || {}).innerText || '');
+        if (!/^Rename\n/.test(facts.nameEmpty) || !/Tick the animals to rename in the storage list/.test(facts.nameEmpty)) problems.push(`rename card, nothing ticked: ${facts.nameEmpty.slice(0, 200)}`);
+        await page.evaluate(async keys => {
+            const DS = await import('/js/common/core/DataStore.js');
+            DS.setValue(['hubAnimalsData', 'animalStorageData'], 'selectedAnimalIDs', [keys[3], keys[4]]);
+        }, facts.setup.keys);
+        await page.locator('.PZ2QoL_rename input.PZ2QoL_renameInput').fill('  Keeper   Pick|');
+        // the card redraws (typing, and the once-a-second plan check): the box keeps the focus
+        await page.waitForTimeout(1600);
+        facts.namePlan = await page.evaluate(() => {
+            const c = document.querySelector('.PZ2QoL_rename');
+            const input = c && c.querySelector('input.PZ2QoL_renameInput');
+            return { text: c ? c.innerText : '', focused: !!input && document.activeElement === input, value: input ? input.value : null,
+                btns: c ? [...c.querySelectorAll('.PZ2QoL_btn')].map(e => e.innerText.trim()) : [] };
+        });
+        await ctx.shot(page, 'rn_3_name');
+        if (!/2 ticked animals get the name "Keeper Pick"/.test(facts.namePlan.text) || !facts.namePlan.btns.includes('Rename 2')) problems.push(`rename plan: ${JSON.stringify(facts.namePlan).slice(0, 300)}`);
+        if (!facts.namePlan.focused) problems.push('the name box lost the focus while typing');
+        if ((await page.evaluate(() => window.__rn.jobs.length)) !== 1) problems.push('a rename job was sent before Rename');
+        await click(page.locator('.PZ2QoL_rename .PZ2QoL_btn', { hasText: /^Rename 2$/ }));
+        for (let i = 0; i < 100; i++) {
+            const done = await page.evaluate(() => /Renamed 2 of 2/.test((document.querySelector('.PZ2QoL_rename') || {}).innerText || ''));
+            if (done) break;
+            await page.waitForTimeout(150);
+        }
+        facts.nameJob = await page.evaluate(async keys => {
+            const DS = await import('/js/common/core/DataStore.js');
+            const LIST = ['hubAnimalsData', 'animalStorageData', 'list'];
+            const j = window.__rn.jobs[1];
+            return { n: window.__rn.jobs.length, head: j && j.head, names: j ? j.items.map(i => i.name) : [], lines: j ? j.lines : [],
+                rows: keys.slice(2, 6).map(k => DS.getValue(LIST.concat(k), 'name')), text: (document.querySelector('.PZ2QoL_rename') || {}).innerText || '' };
+        }, facts.setup.keys);
+        await ctx.shot(page, 'rn_4_named');
+        if (facts.nameJob.n !== 2 || !/^v1 \d+ rename$/.test(facts.nameJob.head || '') || JSON.stringify(facts.nameJob.names) !== JSON.stringify(['Keeper Pick', 'Keeper Pick'])) problems.push(`rename job: ${JSON.stringify(facts.nameJob).slice(0, 300)}`);
+        if (facts.nameJob.lines.some(l => !/ Keeper%20Pick$/.test(l))) problems.push(`rename job lines: ${JSON.stringify(facts.nameJob.lines)}`);
+        if (facts.nameJob.rows[1] !== LIT('Keeper Pick') || facts.nameJob.rows[2] !== LIT('Keeper Pick') || facts.nameJob.rows[0] !== LIT('7987 Monifa 5858') || facts.nameJob.rows[3] === LIT('Keeper Pick')) problems.push(`rename rows: ${JSON.stringify(facts.nameJob.rows)}`);
+        // Gene names while Rename is open: the card switches over
+        await click(btn);
+        await page.waitForTimeout(400);
+        facts.switched = await page.evaluate(() => (document.querySelector('.PZ2QoL_rename') || {}).innerText || '');
+        if (!/^Gene names\n/.test(facts.switched)) problems.push(`switch to Gene names: ${facts.switched.slice(0, 120)}`);
+        await click(page.locator('.PZ2QoL_rename .PZ2QoL_btn', { hasText: /^Close$/ }));
+
         facts.events = await page.evaluate(() => window.__rn.events.slice());
         if (facts.events.length) problems.push(`fired ${JSON.stringify(facts.events)}`);
     }

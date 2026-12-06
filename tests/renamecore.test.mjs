@@ -3,7 +3,7 @@
 // alone, the engine's job text and the run's summary.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GENE_NAME, NAME_MAX, baseName, encodeRenameJob, gameGrades, geneName, hasGeneName, literalName, planRenames, renameSummary } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/renamecore.js';
+import { GENE_NAME, NAME_MAX, baseName, encodeRenameJob, gameGrades, geneName, hasGeneName, isCheatName, literalName, planFixedNames, planRenames, renameSummary, typedName } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/renamecore.js';
 import { breederScore, geneScore } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/scores.js';
 import { ownGrades } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/kincore.js';
 
@@ -97,4 +97,30 @@ test('park animals: grades from the strands, as the game sends them, give the sa
     assert.equal(g.size, Math.fround(7 / 12));
     assert.equal(geneName({ genes: g }, 'Monifa'), '7987 Monifa 5858');
     assert.deepEqual(gameGrades(null), {});
+});
+
+test('typed name: as the game takes it', () => {
+    assert.equal(typedName('  Keeper   Pick '), 'Keeper Pick');
+    assert.equal(typedName('Mon|ifa'), 'Monifa');
+    assert.equal(typedName('Tab\tName\u0001'), 'Tab Name');
+    assert.equal(typedName('x'.repeat(40)).length, NAME_MAX);
+    assert.equal(typedName(''), '');
+    assert.equal(typedName(' | '), '');
+    assert.equal(typedName(undefined), '');
+});
+
+test('typed name: the game\'s rename cheats are known', () => {
+    for (const n of ['MeggieB', 'meggieb', 'EmmaK', 'DaveyT', 'daveyt#FF00aa', 'PhillyCam', 'MontseC', 'GemmaW', 'KilianS', 'DaveBamber', 'SelenaM', 'JayC']) assert.ok(isCheatName(n), n);
+    for (const n of ['Meggie', 'DaveyT#12345', 'Keeper Pick', '7987 Monifa 5858', '']) assert.ok(!isCheatName(n), n);
+});
+
+test('typed name: the plan renames every animal not called that already', () => {
+    const animals = [{ key: 'a1', name: 'Monifa' }, { key: 'a2', name: 'Keeper Pick' }, { key: 'a3', name: '' }];
+    const plan = planFixedNames(animals, a => a.name, '  Keeper  Pick ');
+    assert.equal(plan.name, 'Keeper Pick');
+    assert.equal(plan.same, 1);
+    assert.deepEqual(plan.items.map(i => [i.a.key, i.from, i.to]), [['a1', 'Monifa', 'Keeper Pick'], ['a3', 'animal', 'Keeper Pick']]);
+    assert.deepEqual(planFixedNames(animals, a => a.name, '   '), { name: '', items: [], same: 0 });
+    const { text } = encodeRenameJob(plan.items.map((i, n) => ({ guid: `g${n}`, key: i.a.key, to: i.to })), { paceMs: 3000 });
+    assert.deepEqual(text.split('\n'), ['v1 3000 rename', 'g0 a1 Keeper%20Pick', 'g1 a3 Keeper%20Pick']);
 });

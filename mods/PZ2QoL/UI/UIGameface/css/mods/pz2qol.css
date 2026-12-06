@@ -737,8 +737,8 @@
 /* ------------------------------------------- Gene names (renamer.js) */
 
 .PZ2QoL_barLead { flex-shrink: 0; flex-direction: column; align-items: flex-start; justify-content: center; }
-.PZ2QoL_bar .PZ2QoL_chip.PZ2QoL_geneNamesBtn { height: 1.35rem; margin: 0.1rem 0 0 0.25rem; padding: 0 0.55rem; font-size: 0.72rem; }
-.PZ2QoL_bar.collapsed .PZ2QoL_geneNamesBtn { display: none; }
+.PZ2QoL_bar .PZ2QoL_chip.PZ2QoL_geneNamesBtn, .PZ2QoL_bar .PZ2QoL_chip.PZ2QoL_renameBtn { height: 1.1rem; margin: 0.08rem 0 0 0.25rem; padding: 0 0.55rem; font-size: 0.7rem; }
+.PZ2QoL_bar.collapsed .PZ2QoL_geneNamesBtn, .PZ2QoL_bar.collapsed .PZ2QoL_renameBtn { display: none; }
 .PZ2QoL_rename { padding: 0.6rem 0.8rem 0.7rem 0.8rem; z-index: 2; }
 .PZ2QoL_renameBody { flex-direction: column; }
 .PZ2QoL_renameText { font-size: 0.86rem; margin-bottom: 0.2rem; }
@@ -747,6 +747,9 @@
 .PZ2QoL_renameNote { font-size: 0.78rem; line-height: 1.05rem; color: #9A6414; margin-bottom: 0.3rem; }
 .PZ2QoL_renameBtns { flex-direction: row; justify-content: flex-end; margin-top: 0.5rem; }
 .PZ2QoL_renameBtns > .PZ2QoL_btn + .PZ2QoL_btn { margin-left: 0.4rem; }
+/* Rename: the name box */
+.PZ2QoL_renameField { display: flex; flex-direction: row; align-items: center; margin: 0.1rem 0 0.4rem 0; font-size: 0.8rem; color: var(--qol-ink-soft); }
+.PZ2QoL_rename input.PZ2QoL_renameInput { width: 15rem; height: 1.55rem; margin-left: 0.55rem; padding: 0 0.55rem; border-radius: 0.5rem; border: 0.08rem solid rgba(114, 91, 74, 0.3); background-color: #FFFFFF; color: var(--qol-ink); font-size: 0.8rem; }
 /* a better Vitality or Longevity strand than the herd's (strandmark.js) */
 .PZ2QoL_badge.strand { border-color: var(--qol-gold); }
 .PZ2QoL_badgeStrand {

@@ -19,7 +19,7 @@
 import { Sex, relationWord, severityRank, fertilityTag, holdReason, ownGrades, strandGood, withStored } from '/js/mods/pz2qol/kincore.js';
 import { herdBest, strandEdge, strandEdgeText, strandEdgeWords } from '/js/mods/pz2qol/kinstrands.js';
 import { speciesId } from '/js/mods/pz2qol/speciesnamecore.js';
-import { gameGrades, planRenames } from '/js/mods/pz2qol/renamecore.js';
+import { gameGrades, isCheatName, planFixedNames, planRenames } from '/js/mods/pz2qol/renamecore.js';
 import {
     STORED_SHOW, TRADE, boardColumns, canMove, moveText, planImpact, planProblems, prunePlan, setMove, simulatePlan, speciesList, suggestPlan,
     isPinned, PREGNANT_STAYS,
@@ -107,7 +107,8 @@ const S = {
     unsub: [],
     timer: 0,
     prog: null,               // the breeding programme preview: { species, state, step, info, results, ... }
-    genes: null,              // Gene names: { species, phase ('confirm'|'running'|'done'), items, i, done, failed, stop, message }
+    genes: null,              // Gene names / Rename: { species, kind ('genes'|'name'), phase ('confirm'|'running'|'done'), items, i, done, failed, stop, message }
+    nameInput: null,          // Rename's name box, built once (a re-render must not interrupt typing)
     auto: null,               // the species whose Auto mode panel is open (kinautoui.js draws it)
     storedBy: new Map(),      // species -> the player's stored adults (Franchise; kinmoves requestStoredAdults), null: no answer
     storedTried: new Set(),   // species asked since the board opened
@@ -525,6 +526,8 @@ function renderRail(model) {
 
 function renderBoard(model, dest) {
     const el = S.el.board;
+    // typing in Rename's name box: it keeps the focus across this render
+    const typing = !!S.nameInput && document.activeElement === S.nameInput;
     clear(el);
     S.colEls = new Map();
     S.cards = new Map();
@@ -558,6 +561,8 @@ function renderBoard(model, dest) {
     if (S.selected.size) {
         right.push(h('div.PZ2QoL_kbSel', null,
             h('span', { text: `${S.selected.size} selected` }),
+            // Rename: one name you type for them (the strip under the header)
+            h('div.PZ2QoL_kbLink', { title: 'Give the selected animals one name you type', onClick: guard('Rename', toggleFixedName) }, h('span', { text: 'Rename' })),
             h('div.PZ2QoL_kbLink', { onClick: guard('Clear selection', () => { S.selected.clear(); renderAll(); }) }, h('span', { text: 'Clear' }))));
     }
     if (run.running) right.push(h('div.PZ2QoL_kbLock', { text: 'A plan is running: the board is locked' }));
@@ -572,12 +577,22 @@ function renderBoard(model, dest) {
         h('div.PZ2QoL_kpFlex'),
         tradeHead(),
         btn('Gene names', 'IconGenetics', toggleGeneNames, {
-            cls: S.genes && S.genes.species === S.species ? 'on' : '',
+            cls: S.genes && S.genes.species === S.species && S.genes.kind !== 'name' ? 'on' : '',
             title: 'Gene names: rename this species\' animals in the park to gene score, breeder score, name, Vitality and Longevity ("7987 Monifa 5858"). Shows what would change first; nothing is renamed until you press Rename.',
         }),
         right));
     const genes = geneNamesEl(model);
-    if (genes) el.appendChild(genes);
+    if (genes) {
+        el.appendChild(genes);
+        if (typing && S.nameInput.parentNode) {
+            try {
+                S.nameInput.focus();
+            }
+            catch (e) {
+                // typing again works
+            }
+        }
+    }
     // no other suitable habitat: say so
     if (destKnown()) {
         const ok = Object.entries(S.dest.bySpecies[S.species]).filter(([, d]) => d.ok).map(([id]) => id);
@@ -630,21 +645,78 @@ function geneNamesPlan(model) {
 }
 
 function toggleGeneNames() {
+    toggleRenameStrip('genes');
+}
+
+// Rename (owner, 2026-12-06): the same strip and run, but one name the
+// player types, for the animals selected on the board (renamecore.js
+// planFixedNames). The game's rename cheats are never sent.
+function toggleFixedName() {
+    toggleRenameStrip('name');
+}
+
+function toggleRenameStrip(kind) {
     if (S.genes && S.genes.phase === 'running') return;
-    if (S.genes && S.genes.species === S.species) S.genes = null;
+    if (S.genes && S.genes.species === S.species && S.genes.kind === kind) S.genes = null;
     else {
-        S.genes = { species: S.species, phase: 'confirm' };
-        breadcrumb('kin_genenames_open');
+        S.genes = { species: S.species, phase: 'confirm', kind };
+        breadcrumb(kind === 'name' ? 'kin_rename_open' : 'kin_genenames_open');
     }
     renderAll();
+}
+
+// The selected animals of this species, and what Rename would do with them.
+function fixedNamePlan(model) {
+    const picked = Array.from(S.selected).map(id => model.animals.get(String(id))).filter(a => a && a.species === S.species && !a.exhibit);
+    return Object.assign(planFixedNames(picked.map(a => ({ id: a.id, name: a.name })), x => x.name, S.nameInput ? S.nameInput.value : ''), { selected: picked.length });
+}
+
+// Rename's name box: built once, kept across renders.
+function nameBox() {
+    if (S.nameInput) return S.nameInput;
+    const input = h('input.PZ2QoL_kbNameInput', { type: 'text', maxlength: '30', placeholder: 'New name' });
+    let timer = 0;
+    input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => queueRender(), 250);
+    });
+    // typing goes to the box, not to the board's or the game's shortcuts
+    input.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' && e.keyCode !== 27) e.stopPropagation();
+    });
+    for (const ev of ['mousedown', 'click']) input.addEventListener(ev, e => e.stopPropagation());
+    S.nameInput = input;
+    return input;
+}
+
+// Rename's strip before the run: the box, then what a click would do.
+function fixedNameParts(model, close) {
+    const plan = fixedNamePlan(model);
+    const n = plan.items.length;
+    const cheat = !!plan.name && isCheatName(plan.name);
+    const parts = [h('div.PZ2QoL_kbGeneField', null, h('span', { text: 'New name' }), nameBox())];
+    let text;
+    if (!plan.selected) text = 'Select the animals to rename on the board: click a card, Shift+click for more.';
+    else if (!plan.name) text = `Type the new name for the ${plan.selected} selected.`;
+    else if (cheat) text = `"${plan.name}" is one of the game's cheat names; pick another.`;
+    else if (!n) text = `Nothing to rename: the ${plan.selected} selected are called "${plan.name}" already.`;
+    else text = `${n} selected animal${n === 1 ? '' : 's'} get${n === 1 ? 's' : ''} the name "${plan.name}".`;
+    parts.push(h(`div.PZ2QoL_kbGeneText${cheat ? '.warn' : ''}`, { text }));
+    if (n && !cheat && plan.same) parts.push(h('div.PZ2QoL_kbGeneSoft', { text: `Left as they are: ${plan.same} called that already.` }));
+    if (!cheat) for (const i of plan.items.slice(0, 3)) parts.push(h('div.PZ2QoL_kbGeneRow', { text: `${i.from} → ${i.to}`, title: `${i.from} → ${i.to}` }));
+    if (!cheat && n > 3) parts.push(h('div.PZ2QoL_kbGeneSoft', { text: `…and ${n - 3} more.` }));
+    parts.push(h('div.PZ2QoL_kbGeneBtns', null,
+        n && !cheat ? btn(`Rename ${n}`, null, () => runGeneNames(plan.items), { cls: 'primary', tint: 'white' }) : null,
+        close()));
+    return parts;
 }
 
 async function runGeneNames(items) {
     const g = S.genes;
     if (!g || g.phase !== 'confirm' || !items.length) return;
     Object.assign(g, { phase: 'running', items, i: 0, done: 0, failed: [], stop: false, message: '', current: null });
-    breadcrumb('kin_genenames_start');
-    dlog('board', 'gene_names_start', { species: g.species, n: items.length });
+    breadcrumb(g.kind === 'name' ? 'kin_rename_start' : 'kin_genenames_start');
+    dlog('board', 'gene_names_start', { species: g.species, kind: g.kind, n: items.length });
     renderAll();
     for (const it of items) {
         if (g.stop) break;
@@ -677,7 +749,8 @@ function geneNamesEl(model) {
     const name = speciesName(S.species);
     const parts = [];
     const close = () => btn('Close', null, () => { S.genes = null; renderAll(); });
-    if (g.phase === 'confirm') {
+    if (g.phase === 'confirm' && g.kind === 'name') parts.push(...fixedNameParts(model, close));
+    else if (g.phase === 'confirm') {
         const plan = geneNamesPlan(model);
         const n = plan.items.length;
         const left = [

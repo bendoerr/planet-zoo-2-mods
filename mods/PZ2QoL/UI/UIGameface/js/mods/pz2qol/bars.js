@@ -13,7 +13,7 @@ import { isListerEnabled, onListerSettingChanged, setListerEnabled } from '/js/m
 import { getPriceBook } from '/js/mods/pz2qol/pricebook.js';
 import { fmtInt, h, icon, setClass, setText, tierOf } from '/js/mods/pz2qol/ui.js';
 import { panelApi, speciesName, trunc } from '/js/mods/pz2qol/kinpanel.js';
-import { toggleGeneNames } from '/js/mods/pz2qol/renamer.js';
+import { toggleGeneNames, toggleRename } from '/js/mods/pz2qol/renamer.js';
 import { onKinSettings } from '/js/mods/pz2qol/kin.js';
 import { onPicksChanged, pageSummary, picksMode, picksOn, setPicksMode, setPicksOn } from '/js/mods/pz2qol/marketpicks.js';
 import { isProfilerAvailable, isProfilerOpen, toggleProfiler } from '/js/mods/pz2qol/profiler.js';
@@ -268,7 +268,12 @@ function buildStorageBar() {
         title: 'Gene names: rename the animals shown to gene score, breeder score, name, Vitality and Longevity ("7987 Monifa 5858"), so the list sorts by them. Opens a card first; nothing is renamed until you press Rename.',
         onClick: safe('Gene names', () => toggleGeneNames()),
     }, h('span', { text: 'Gene names' }));
-    bar.appendChild(h('div.PZ2QoL_barLead', null, collapser(bar, 'storage', 'Filters'), geneNames));
+    // Rename beside it: one name you type, for the animals ticked in the list
+    const rename = h('div.PZ2QoL_chip.PZ2QoL_renameBtn', {
+        title: 'Rename: give the animals ticked in the storage list one name you type. Opens a card first; nothing is renamed until you press Rename.',
+        onClick: safe('Rename', () => toggleRename()),
+    }, h('span', { text: 'Rename' }));
+    bar.appendChild(h('div.PZ2QoL_barLead', null, collapser(bar, 'storage', 'Filters'), geneNames, rename));
     bar.appendChild(h('div.PZ2QoL_expandOnly', null,
         toggles.map(([key]) => chips[key]), chips.sellable, chips.surplus, chips.minScore, sort, clearChip));
     bar.appendChild(h('div.PZ2QoL_flex1'));

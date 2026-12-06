@@ -736,6 +736,25 @@ export function encodeJob(rows, { paceMs = 3000, hours = 'max', onRefused = 'lea
     return { text: lines.join('\n'), items };
 }
 
+// The desk's fixed price (owner, 2026-12-06): a price the player types, in
+// whole CC. 0 when the text holds no number above 0.
+export function parsePrice(text) {
+    const n = parseInt(String(text == undefined ? '' : text).replace(/[^\d]/g, ''), 10);
+    return n > 0 && isFinite(n) ? n : 0;
+}
+
+// Every row at the fixed price instead of its recommended one (the offset
+// does not apply). The game's limits still apply per animal: the engine
+// lists at the nearest price the game allows (pz2qol.lister.lua priceFor),
+// and the row's result says so ("game N"). No price above 0: rows unchanged.
+export function withFixedPrice(rows, price) {
+    const p = Math.round(Number(price));
+    if (!(p > 0)) return rows;
+    return rows.map(r => Object.assign({}, r, {
+        advice: Object.assign({}, r.advice || {}, { price: p, confidence: 'fixed', reason: 'your fixed price' }),
+    }));
+}
+
 // "When the server refuses a listing" (developer, 2026-10-18: the same
 // animals fail to list in vanilla too, but can be quick-traded). A
 // player-wide pref (prefs.js 'deskRefused'); Leave it by default.

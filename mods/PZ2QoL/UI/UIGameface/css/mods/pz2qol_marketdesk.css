@@ -370,6 +370,9 @@
 .PZ2QoL_rpEditRow { flex-shrink: 0; align-items: center; margin-top: 0.25rem; }
 .PZ2QoL_md .PZ2QoL_rpEditRow .PZ2QoL_kpBtn.small { margin: 0 0.35rem 0 0; }
 .PZ2QoL_md input.PZ2QoL_mdText.PZ2QoL_rpInput { width: 5.4rem; margin: 0 0.3rem; text-align: right; }
+/* the desk's fixed price (Price: Fixed) */
+.PZ2QoL_mdSide .PZ2QoL_mdFixed { display: flex; flex-direction: row; align-items: center; align-self: flex-start; margin: 0 0 0.4rem 0.6rem; font-size: 0.8rem; color: var(--qol-ink-soft); }
+.PZ2QoL_md input.PZ2QoL_mdText.PZ2QoL_mdFixedInput { width: 6.5rem; margin: 0 0.4rem; text-align: right; }
 .PZ2QoL_rpEditNote { margin-left: 0.45rem; font-size: 0.7rem; color: var(--qol-ink-faint); white-space: nowrap; }
 .PZ2QoL_rpStep { flex-shrink: 0; justify-content: center; align-items: center; min-width: 1.7rem; height: 1.55rem; padding: 0 0.35rem; border-radius: 0.45rem; background-color: var(--qol-chip); font-size: 0.74rem; font-weight: bold; color: var(--qol-ink); cursor: pointer; }
 .PZ2QoL_rpStep:hover { background-color: var(--qol-chip-hover); }

@@ -5,6 +5,7 @@ import {
     activeFilterCount, basisScore, beyondBest, blockOf, cautionOf, DESK_FILTERS, deskRows, encodeJob, filterRows, normalizeFilters, normalizeState,
     PREGNANT_TEXT, RESULT_WORDS, BLOCK_WORDS, NOID_TEXT, partialJobText,
     reasonText, resetFilters, retryGuids, sortRows, speciesCounts, summaryText, tally, tickable, timeLeftText, tradeProblemKeys,
+    parsePrice, withFixedPrice,
 } from '../mods/PZ2QoL/UI/UIGameface/js/mods/pz2qol/listercore.js';
 
 const A = (key, over = {}) => Object.assign({
@@ -699,4 +700,31 @@ test('When the server refuses a listing: the job option, the up-front note, the 
         { guid: '3', status: 'traded', afterRefused: true, price: 800 }, { guid: '4', status: 'refused', kind: 'refused' },
     ] });
     assert.equal(summaryText(st, n => n.toLocaleString('en-US')), 'Listed 1 of 4 (≈ 500 CC asked); quick-traded 2 after refusal ($2,000); not listed 1 (1 refused by the server).');
+});
+
+test('fixed price: the typed text, whole CC', () => {
+    assert.equal(parsePrice('1250'), 1250);
+    assert.equal(parsePrice('1,250 CC'), 1250);
+    assert.equal(parsePrice(' 900 '), 900);
+    assert.equal(parsePrice(''), 0);
+    assert.equal(parsePrice('abc'), 0);
+    assert.equal(parsePrice('0'), 0);
+    assert.equal(parsePrice(undefined), 0);
+});
+
+test('fixed price: every row asks it in the job, the recommended prices left alone', () => {
+    const rows = [
+        { guid: 'g1', key: 'animal_1', a: A('animal_1'), advice: { price: 3000, confidence: 'high' } },
+        { guid: 'g2', key: 'animal_2', a: A('animal_2'), advice: { price: 0, confidence: 'none' } },
+        { guid: 'g3', key: 'animal_3', a: A('animal_3'), block: 'listed', advice: { price: 5000 } },
+    ];
+    const fixed = withFixedPrice(rows, 1500);
+    assert.deepEqual(fixed.map(r => r.advice.price), [1500, 1500, 1500]);
+    assert.equal(fixed[0].advice.confidence, 'fixed');
+    assert.equal(rows[0].advice.price, 3000);           // the desk's own rows unchanged
+    const { text, items } = encodeJob(fixed, { paceMs: 2500, hours: 'max' });
+    assert.deepEqual(text.split('\n'), ['v1 2500', 'g1 animal_1 1500 max', 'g2 animal_2 1500 max']);
+    assert.equal(items.length, 2);                       // a blocked row still left out
+    assert.equal(withFixedPrice(rows, 0), rows);         // no price: as recommended
+    assert.equal(withFixedPrice(rows, 'x'), rows);
 });

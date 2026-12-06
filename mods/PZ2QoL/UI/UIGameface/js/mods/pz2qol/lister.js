@@ -29,7 +29,7 @@ import { breadcrumb, onErrorReported, reportError } from '/js/mods/pz2qol/errors
 import { gameOnTop } from '/js/mods/pz2qol/cover.js';
 import { dlog, logPriceDecision } from '/js/mods/pz2qol/debuglog.js';
 import { getPaceMs, onPace, paceSlider } from '/js/mods/pz2qol/pace.js';
-import { deskRows, encodeJob, partialJobText, PREGNANT_TEXT, reasonText, RESULT_WORDS, rowFingerprint, STEP_WORDS, summaryText, tally } from '/js/mods/pz2qol/listercore.js';
+import { deskRows, encodeJob, partialJobText, PREGNANT_TEXT, reasonText, RESULT_WORDS, rowFingerprint, STEP_WORDS, summaryText, tally, withFixedPrice } from '/js/mods/pz2qol/listercore.js';
 import {
     capsAgeMs, engineCaps, engineRunning, engineUsable, engineWhyNot, getEngineState, lastCaps, onEngineState, resolveGuids, setEnginePace, startEngineRun, stopEngineRun,
 } from '/js/mods/pz2qol/listerlua.js';
@@ -889,9 +889,11 @@ export function storageRows() {
 // Lists these storage animals (readAnimal rows) at their recommended prices:
 // through the Lua engine when it can, else the old click-driven path.
 // hours: 'max' (the game's longest, default) or 'default'.
+// price: the desk's fixed price (whole CC) for every animal instead of the
+// recommended ones; the engine only (the old path lists at recommended).
 // Returns { ok, engine, count, message }.
-export async function listAnimals(animals, { hours = 'max', onRefused = 'leave', refusedMax = null } = {}) {
-    dlog('lister', 'list_request', { n: animals.length, hours, onRefused: onRefused !== 'leave' ? onRefused : undefined, refusedMax: refusedMax ?? undefined, busy: isListingBusy() || undefined, franchise: isFranchise(), offset: priceOffset || undefined, paceMs: getPaceMs('lister') });
+export async function listAnimals(animals, { hours = 'max', onRefused = 'leave', refusedMax = null, price = 0 } = {}) {
+    dlog('lister', 'list_request', { n: animals.length, hours, onRefused: onRefused !== 'leave' ? onRefused : undefined, refusedMax: refusedMax ?? undefined, busy: isListingBusy() || undefined, franchise: isFranchise(), offset: priceOffset || undefined, fixed: price > 0 ? price : undefined, paceMs: getPaceMs('lister') });
     if (isListingBusy()) return { ok: false, engine: false, count: 0, message: 'A listing or market check is already running.' };
     if (!isFranchise()) {
         reportError('lister', 'Listing is only available in Franchise mode');
@@ -902,13 +904,15 @@ export async function listAnimals(animals, { hours = 'max', onRefused = 'leave',
     const caps = capsAge < 15000 ? lastCaps() : await engineCaps({ force: true });
     dlog('lister', 'list_path', { engine: engineUsable(caps, childrenOf(STORAGE_LIST).length), capsAgeMs: isFinite(capsAge) ? capsAge : 'none', capsOk: caps ? caps.ok : undefined, luaRows: caps ? caps.rows : undefined, pageRows: childrenOf(STORAGE_LIST).length, why: engineWhyNot(caps, childrenOf(STORAGE_LIST).length) || undefined });
     if (!engineUsable(caps, childrenOf(STORAGE_LIST).length)) {
+        // the old path can't take a price of the player's: nothing is listed
+        if (price > 0) return { ok: false, engine: false, count: 0, message: `A fixed price needs the game-side engine: ${engineWhyNot(caps, childrenOf(STORAGE_LIST).length)}` };
         breadcrumb('lister_legacy');
         await legacySell(animals.map(a => a.key));
         return { ok: true, engine: false, count: animals.length, message: engineWhyNot(caps, childrenOf(STORAGE_LIST).length) };
     }
     // asked again at the click (one round trip): ids may have come since the desk read them
     const guids = await resolveGuids(animals.map(identityOf), { retry: true });
-    const rows = deskRows(animals, guids, a => adviceFor(a, {}), guids.failed);
+    const rows = withFixedPrice(deskRows(animals, guids, a => adviceFor(a, {}), guids.failed), price);
     const { text, items } = encodeJob(rows, { paceMs: getPaceMs('lister'), hours, onRefused, refusedMax });
     // the job as the page built it: each animal's price decision, and why any was left out
     try {
@@ -1305,7 +1309,7 @@ function engineRunBlock(s) {
                 h('div.PZ2QoL_runTitle', { text: running ? 'Renaming…' : s.phase === 'done' ? 'Renamed' : 'Renaming stopped' }),
                 h('div.PZ2QoL_flex1'),
                 h('div.PZ2QoL_pill.ok', { text: `${n}/${tl.total} renamed` })),
-            h('div.PZ2QoL_listerStatus.clamp', { text: s.message || 'Gene names: one animal at a time; its card shows each one.', title: s.message || '' }));
+            h('div.PZ2QoL_listerStatus.clamp', { text: s.message || 'Renaming one animal at a time; its card shows each one.', title: s.message || '' }));
     }
     // the desk's Quick trade / Quick release (docs/PLAN-desk-quick-release.md 4)
     if (s.mode === 'quicktrade' || s.mode === 'release') {

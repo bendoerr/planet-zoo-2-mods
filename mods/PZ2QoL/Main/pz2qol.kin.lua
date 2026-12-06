@@ -1723,14 +1723,22 @@ Kin.Destinations = function(self, oUI, sReq, sIds)
 	answer(tOut)
 end
 
--- ONE habitat animal's new name (the Species board's Gene names), as the
--- game's own name field does it (components.ui.animalinfopopup.lua on
--- UI_InputTextCommitted; the Animals list's rename): animals:SetName, then
--- the rename message its panels refresh on. Only gene names ("dddd name
--- dddd", renamecore.js) are taken, so the message's cheat check (cheat
--- names are plain words) never matches. Answers ok and the name the game
--- gives now.
-Kin.sGeneName = "^%d%d%d%d .+ %d%d%d%d$"
+-- ONE habitat animal's new name (the Species board's Gene names and
+-- Rename), as the game's own name field does it
+-- (components.ui.animalinfopopup.lua on UI_InputTextCommitted; the Animals
+-- list's rename): animals:SetName, then the rename message its panels
+-- refresh on. The message runs the game's rename cheats (MeggieB and the
+-- rest, lower-cased and exact; the skill's cheats-and-debug.md), so those
+-- names are never taken. Names the game takes: no "|" or control
+-- characters, at most 30 characters (120 bytes of UTF-8). Answers ok and
+-- the name the game gives now.
+Kin.nNameBytes = 120
+Kin.tCheatNames = { meggieb = true, emmak = true, daveyt = true, phillycam = true, montsec = true,
+	gemmaw = true, kilians = true, davebamber = true, selenam = true, jayc = true }
+Kin.IsCheatName = function(self, sName)
+	local sLow = string.lower(tostring(sName or ""))
+	return self.tCheatNames[sLow] == true or string.match(sLow, "^daveyt#%x%x%x%x%x%x$") ~= nil
+end
 Kin.Rename = function(self, oUI, sReq, sId, sName)
 	local function answer(bOk, sDetail)
 		mark(bOk and "kin_rename_ok" or "kin_rename_failed")
@@ -1746,8 +1754,11 @@ Kin.Rename = function(self, oUI, sReq, sId, sName)
 		return answer(false, "Only habitat animals can be renamed from here.")
 	end
 	sName = tostring(sName or "")
-	if #sName > 120 or not string.match(sName, self.sGeneName) or string.find(sName, "|", 1, true) or string.find(sName, "%c") then
-		return answer(false, "Not a gene name.")
+	if sName == "" or #sName > self.nNameBytes or string.find(sName, "|", 1, true) or string.find(sName, "%c") then
+		return answer(false, "Not a name the game takes.")
+	end
+	if self:IsCheatName(sName) then
+		return answer(false, "That name runs one of the game's cheats; not sent.")
 	end
 	if call(animals, "IsAlive", e) == false then
 		return answer(false, "This animal is no longer alive.")

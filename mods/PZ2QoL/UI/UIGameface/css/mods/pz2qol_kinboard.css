@@ -888,5 +888,9 @@
 .PZ2QoL_kbGeneRow { font-size: 0.76rem; margin-top: 0.12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .PZ2QoL_kbGeneBtns { flex-direction: row; justify-content: flex-end; margin-top: 0.35rem; }
 .PZ2QoL_kbGeneBtns > .PZ2QoL_kpBtn + .PZ2QoL_kpBtn { margin-left: 0.4rem; }
+/* Rename: the name box, and a cheat name's warning */
+.PZ2QoL_kbGeneField { display: flex; flex-direction: row; align-items: center; margin-bottom: 0.3rem; font-size: 0.76rem; color: var(--qol-ink-soft); }
+.PZ2QoL_kbGeneField input.PZ2QoL_kbNameInput { width: 14rem; height: 1.5rem; margin-left: 0.5rem; padding: 0 0.5rem; border-radius: 0.5rem; border: 0.08rem solid rgba(114, 91, 74, 0.3); background-color: #FFFFFF; color: var(--qol-ink); font-size: 0.8rem; }
+.PZ2QoL_kbGeneText.warn { color: #9A6414; }
 /* a better Vitality or Longevity strand than any in the habitats (strandTag) */
 .PZ2QoL_kbTag.strand { background-color: var(--qol-gold); color: #FFFFFF; font-weight: bold; }

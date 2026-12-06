@@ -29,7 +29,7 @@ import {
     activeFilterCount, basisScore, BLOCK_WORDS, CAUTION_WORDS, NOID_TEXT, PREGNANT_TEXT, deskRows, filterRows, GENE_BASES, GENE_KEYS, normalizeFilters, resetFilters, RESULT_WORDS,
     reasonText, retryGuids, tradeProblemKeys, sortRows, speciesCounts, STEP_WORDS, STORAGE_TAGS, summaryText, tally, tickable, timeLeftText, nativeFiltersOn, storageScope,
     checkMinutes, checkPaceMs, checkSummaryText, encodeCheckJob, quickOffers, refusedGuids, uncheckedRows, verdictBlock, verdictsOfState,
-    normalizeRefused, refusedNote, REFUSED_OPTIONS,
+    normalizeRefused, refusedNote, REFUSED_OPTIONS, parsePrice,
     acceptedMode, encodeQuickJob, FIRST_TEXT, QUICK_MODES, quickAccepted, QUICK_WARNING, quickEligible, quickMoney, quickRunSummary, quickSheet,
 } from '/js/mods/pz2qol/listercore.js';
 import { getPref, setPref, updatePref } from '/js/mods/pz2qol/prefs.js';
@@ -106,6 +106,12 @@ const D = {
     chosen: new Set(),       // row ids (g<guid>) the player ticked
     pendingKeys: null,       // storage keys to tick once their GUIDs are known
     hours: 'max',
+    // the price the List button asks (owner, 2026-12-06): 'recommended'
+    // (each animal's, with the offset) or 'fixed' (fixedPrice CC for every
+    // ticked animal); kept for the session
+    priceMode: 'recommended',
+    fixedPrice: 0,
+    fixedInput: null,        // the price box, built once (a re-render must not interrupt typing)
     rows: [],                // deskRows()
     readSig: '',
     lastRead: 0,
@@ -719,19 +725,63 @@ async function startListing() {
     if (isListingBusy()) return;
     const rows = chosenRows().filter(r => !r.block);
     if (!rows.length) return notice('Tick the animals to list first.', 'warn');
-    const stale = uncheckedSpecies(rows);
+    const fixed = fixedPriceNow();
+    if (D.priceMode === 'fixed' && !fixed) return notice('Type the price to list them at first.', 'warn');
+    // a price of the player's needs no market check
+    const stale = fixed ? [] : uncheckedSpecies(rows);
     if (stale.length) return notice(`Check market prices first (${stale.length} species not checked in the last ${PRICE_CHECK_FRESH_MS / 60000} minutes).`, 'warn');
-    breadcrumb('desk_list');
+    breadcrumb(fixed ? 'desk_list_fixed' : 'desk_list');
     const onRefused = refusedOption();
     const refusedMax = onRefused === 'release' && !isAccepted('release') ? 1 : null;
-    const r = await listAnimals(rows.map(x => x.a), { hours: D.hours, onRefused, refusedMax });
+    const r = await listAnimals(rows.map(x => x.a), { hours: D.hours, onRefused, refusedMax, price: fixed });
     dlog('desk', 'list_result', { ok: r.ok, engine: r.engine, count: r.count, msg: r.message || undefined });
     if (!r.ok) notice(r.message || 'Nothing was listed.', 'warn');
     else if (!r.engine) notice(`Listing through the storage screen (the fallback): ${r.message}`, 'warn');
     // fewer in the job than ticked: say how many and why
     else if (r.partial) notice(`${r.partial}. One at a time; you can keep browsing, Stop ends it.`, 'warn');
-    else notice(`Listing ${r.count} animal${r.count === 1 ? '' : 's'}, one at a time. You can keep browsing; Stop ends it.`, 'ok');
+    else notice(`Listing ${r.count} animal${r.count === 1 ? '' : 's'}${fixed ? ` at ${fmtInt(fixed)} CC each` : ''}, one at a time. You can keep browsing; Stop ends it.`, 'ok');
     queueRender();
+}
+
+// The fixed price the List button would use now: 0 unless Fixed is picked
+// and the box holds a price.
+function fixedPriceNow() {
+    return D.priceMode === 'fixed' ? D.fixedPrice : 0;
+}
+
+// The price box (Fixed): built once and kept across renders, as My
+// listings' own price box; typing goes to it, not to the game's shortcuts.
+function fixedPriceInput() {
+    if (D.fixedInput) return D.fixedInput;
+    const input = h('input.PZ2QoL_mdText.PZ2QoL_mdFixedInput', { type: 'text', maxlength: '7', placeholder: 'CC' });
+    if (D.fixedPrice) input.value = String(D.fixedPrice);
+    let timer = 0;
+    input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            D.fixedPrice = parsePrice(input.value);
+            dlog('desk', 'fixed_price', { price: D.fixedPrice || undefined });
+            queueRender();
+        }, 300);
+    });
+    input.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' && e.keyCode !== 27) e.stopPropagation();
+    });
+    input.addEventListener('click', e => e.stopPropagation());
+    D.fixedInput = input;
+    return input;
+}
+
+// Price: Recommended | Fixed, and the box when Fixed.
+function priceModeEls() {
+    const seg = segmented('Price', D.priceMode, [['recommended', 'Recommended'], ['fixed', 'Fixed']], v => {
+        D.priceMode = v;
+        dlog('desk', 'price_mode', { mode: v });
+        queueRender();
+    }, 'Recommended: each animal at its own recommended price (with the offset below). Fixed: every ticked animal at the price you type; the game\'s price limits still apply.');
+    if (D.priceMode !== 'fixed') return [seg];
+    return [seg, h('div.PZ2QoL_mdFixed', null,
+        h('span', { text: 'Each at' }), fixedPriceInput(), h('span', { text: 'CC' }))];
 }
 
 function retry() {
@@ -839,7 +889,7 @@ function renderAll(force = false) {
             (getMarketCheck() || {}).message, (getMultiMarketCheck() || {}).message, uncheckedSpecies(chosenRows().filter(r => !r.block)).join(','),
             getKinSettings().gameSpeciesNames !== false,
             D.unfilter, D.scope && D.scope.species,
-            D.mode, isAccepted('quicktrade'), isAccepted('release'), refusedOption(),
+            D.mode, isAccepted('quicktrade'), isAccepted('release'), refusedOption(), D.priceMode, D.fixedPrice,
             D.view, D.view === 'listings' ? listingsSig() : '', (() => {
                 const rp = getReprice();
                 return rp ? `${rp.phase}|${strandedItems(rp).length}` : '';
@@ -1387,6 +1437,8 @@ function quickSide(el, s, running) {
 
 function renderSide() {
     const el = D.el.side;
+    // typing in the price box: it keeps the focus across this render
+    const typing = !!D.fixedInput && document.activeElement === D.fixedInput;
     clear(el);
     const s = getEngineState();
     const running = engineRunning();
@@ -1396,13 +1448,26 @@ function renderSide() {
     if (D.mode !== 'list') return quickSide(el, s, running);
     const chosen = chosenRows();
     const listable = chosen.filter(r => !r.block);
-    const total = listable.reduce((n, r) => n + (r.advice.price > 0 ? r.advice.price : 0), 0);
-    const noPrice = listable.filter(r => !(r.advice.price > 0)).length;
+    const fixed = fixedPriceNow();
+    const fixedMode = D.priceMode === 'fixed';
+    const total = fixed ? fixed * listable.length : listable.reduce((n, r) => n + (r.advice.price > 0 ? r.advice.price : 0), 0);
+    const noPrice = fixedMode ? 0 : listable.filter(r => !(r.advice.price > 0)).length;
     el.appendChild(h('div.PZ2QoL_mdCardTitle', { text: 'Listing' }));
     el.appendChild(h('div.PZ2QoL_mdBig', null,
         h('span.n', { text: String(listable.length) }),
         h('span.l', { text: `animal${listable.length === 1 ? '' : 's'} ticked` })));
-    el.appendChild(h('div.PZ2QoL_mdTotal', { text: listable.length ? `≈ ${fmtInt(total)} CC asked${noPrice ? ` + ${noPrice} at the game's price` : ''}` : 'Tick animals in the list.' }));
+    el.appendChild(h('div.PZ2QoL_mdTotal', { text: !listable.length ? 'Tick animals in the list.'
+        : fixedMode ? (fixed ? `${fmtInt(total)} CC asked (${fmtInt(fixed)} each)` : 'Type the price to list them at.')
+            : `≈ ${fmtInt(total)} CC asked${noPrice ? ` + ${noPrice} at the game's price` : ''}` }));
+    for (const x of priceModeEls()) el.appendChild(x);
+    if (typing) {
+        try {
+            D.fixedInput.focus();
+        }
+        catch (e) {
+            // typing again works
+        }
+    }
     el.appendChild(segmented('Duration', D.hours, [['max', 'Longest'], ['default', 'Game default']], v => {
         D.hours = v;
         dlog('desk', 'duration', { hours: v });
@@ -1422,24 +1487,30 @@ function renderSide() {
     }, "When the server refuses a listing: Leave it, Quick trade it or Quick release it. Some animals are refused by Frontier's server every time (the game's own Trade too). Quick trade it / Quick release it: in the same run, right after the refusal, the animal is quick-traded or released if the game allows it (each checked again; the run stops at anything unexpected). Permanent.");
     segR.classList.add('refused');
     el.appendChild(segR);
-    D.offset.__update();
-    el.appendChild(D.offset);
+    // the offset only moves recommended prices; a fixed price needs no market check
+    if (!fixedMode) {
+        D.offset.__update();
+        el.appendChild(D.offset);
+    }
     el.appendChild(D.pace);
-    if (!running) el.appendChild(priceCheckCard(listable));
+    if (!running && !fixedMode) el.appendChild(priceCheckCard(listable));
     if (running) {
         el.appendChild(btn('Stop', 'Icon_Close', () => stopListing(), { cls: 'stop.wide', tint: 'white', title: 'Stops after the current wait; an animal already sent may still appear on the market' }));
     }
     else {
-        const stale = uncheckedSpecies(listable);
-        const can = listable.length && isFranchise() && !busy && !stale.length;
+        const stale = fixedMode ? [] : uncheckedSpecies(listable);
+        const can = listable.length && isFranchise() && !busy && !stale.length && (!fixedMode || fixed > 0);
         // the permanence, up front: the List click is the opt-in
         const note = refusedNote(onRefused, { limitOne: onRefused === 'release' && !isAccepted('release') });
         if (note) el.appendChild(h('div.PZ2QoL_mdRefusedNote', { text: note }));
         const tail = onRefused === 'quicktrade' ? ' · refused → quick trade' : onRefused === 'release' ? ' · refused → release' : '';
-        el.appendChild(btn(`List ${listable.length} animal${listable.length === 1 ? '' : 's'}${tail}`, 'IconTrade', startListing, {
+        const at = fixed ? ` at ${fmtInt(fixed)} CC` : '';
+        el.appendChild(btn(`List ${listable.length} animal${listable.length === 1 ? '' : 's'}${at}${tail}`, 'IconTrade', startListing, {
             cls: `primary.wide${can ? '' : '.disabled'}`, tint: 'white',
             title: !isFranchise() ? 'Franchise only' : busy ? 'A listing or market check is running'
-                : stale.length ? 'Check market prices first (the button above)' : 'Lists the ticked animals at their recommended prices, one at a time',
+                : stale.length ? 'Check market prices first (the button above)'
+                    : fixedMode ? (fixed ? `Lists the ticked animals at ${fmtInt(fixed)} CC each (within the game's price limits), one at a time` : 'Type the price first')
+                        : 'Lists the ticked animals at their recommended prices, one at a time',
         }));
     }
     if (s && (isRepriceReq(s.req) || s.mode === 'unlist')) el.appendChild(repriceNote());

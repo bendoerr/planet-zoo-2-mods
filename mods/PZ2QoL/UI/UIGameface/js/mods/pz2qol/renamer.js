@@ -4,10 +4,14 @@
 // engine's "rename" job (pz2qol.lister.lua: the game's own call for the
 // name field, each confirmed by its row), with the listing pace between
 // them. Only ever started by the Rename click in its card; Stop ends it.
+//
+// Rename (the chip beside it, owner 2026-12-06): the same card and engine
+// job, but one name the player types, for the animals ticked in the
+// storage list (renamecore.js planFixedNames).
 import { translate } from '/js/common/core/Localisation.js';
-import { literalName, planRenames, encodeRenameJob, renameSummary } from '/js/mods/pz2qol/renamecore.js';
+import { literalName, planFixedNames, planRenames, encodeRenameJob, renameSummary } from '/js/mods/pz2qol/renamecore.js';
 import { applyStorageFilters, storageFiltersActive } from '/js/mods/pz2qol/scores.js';
-import { readAnimal } from '/js/mods/pz2qol/game.js';
+import { get, readAnimal, STORAGE_DATA, STORAGE_LIST } from '/js/mods/pz2qol/game.js';
 import { getStorageFilters, getStoragePredicates, getStorageSource } from '/js/mods/pz2qol/listfilter.js';
 import { engineCaps, engineRunning, getEngineState, onEngineState, resolveGuids, startEngineRun, stopEngineRun } from '/js/mods/pz2qol/listerlua.js';
 import { identityOf, isListingBusy } from '/js/mods/pz2qol/lister.js';
@@ -20,7 +24,11 @@ import { clear, h, icon } from '/js/mods/pz2qol/ui.js';
 const R = {
     card: null,
     body: null,
+    title: null,
+    subtitle: null,
     open: false,
+    mode: 'genes',      // 'genes' (Gene names) | 'name' (Rename: the typed name)
+    input: null,        // Rename's name box, built once (a re-render must not interrupt typing)
     req: '',            // the engine run this card started
     labels: new Map(),  // guid -> { from, to }
     message: '',
@@ -55,6 +63,13 @@ function shownAnimals() {
     return storageFiltersActive(f) ? applyStorageFilters(animals, f, getStoragePredicates()) : animals;
 }
 
+// The animals ticked in the storage list (the game's own selection, row
+// keys), as lister.js reads them.
+function tickedAnimals() {
+    const keys = get(STORAGE_DATA, 'selectedAnimalIDs');
+    return (Array.isArray(keys) ? keys : []).map(k => readAnimal(STORAGE_LIST.concat(k))).filter(a => a.id != undefined);
+}
+
 function ownState() {
     const s = getEngineState();
     return s && R.req && String(s.req) === R.req ? s : null;
@@ -64,14 +79,18 @@ function btn(text, onClick, cls = '') {
     return h(`div.PZ2QoL_btn${cls ? `.${cls}` : ''}`, { onClick: guard(text, onClick) }, h('span', { text }));
 }
 
+function cardName() {
+    return R.mode === 'name' ? 'Rename' : 'Gene names';
+}
+
 function guard(what, fn) {
     return () => {
         try {
             const r = fn();
-            if (r && typeof r.catch === 'function') r.catch(e => reportError('ui', `Gene names: ${what} failed`, e));
+            if (r && typeof r.catch === 'function') r.catch(e => reportError('ui', `${cardName()}: ${what} failed`, e));
         }
         catch (e) {
-            reportError('ui', `Gene names: ${what} failed`, e);
+            reportError('ui', `${cardName()}: ${what} failed`, e);
         }
     };
 }
@@ -96,10 +115,10 @@ async function start(plan) {
         const rows = plan.items.filter(i => guids.has(i.a.key)).map(i => ({ guid: guids.get(i.a.key), key: i.a.key, from: i.from, to: i.to }));
         const job = encodeRenameJob(rows, { paceMs: getPaceMs('lister') });
         const noid = plan.items.length - job.items.length;
-        dlog('rename', 'start', { asked: plan.items.length, inJob: job.items.length, noid: noid || undefined, named: plan.named || undefined, nogenes: plan.nogenes || undefined });
+        dlog('rename', 'start', { mode: R.mode, asked: plan.items.length, inJob: job.items.length, noid: noid || undefined, named: plan.named || undefined, nogenes: plan.nogenes || undefined, same: plan.same || undefined });
         if (!job.items.length) throw new Error(`None of them could be identified in Animal Storage${noid ? ` (${noid} without an id from the game)` : ''}.`);
         R.labels = new Map(job.items.map(r => [String(r.guid), { from: r.from, to: r.to }]));
-        breadcrumb('rename_start');
+        breadcrumb(R.mode === 'name' ? 'rename_name_start' : 'rename_start');
         const r = await startEngineRun(job.text);
         if (!(r.ok || r.pending)) throw new Error(r.message || 'The engine refused the run.');
         R.req = String(r.req);
@@ -117,11 +136,60 @@ async function start(plan) {
 }
 
 function currentPlan() {
+    if (R.mode === 'name') {
+        const ticked = tickedAnimals();
+        return Object.assign(planFixedNames(ticked, nameOf, R.input ? R.input.value : ''), { ticked: ticked.length });
+    }
     return planRenames(shownAnimals(), nameOf);
 }
 
 function planSig(plan) {
-    return JSON.stringify([plan.items.map(i => `${i.a.key}:${i.to}`), plan.named, plan.nogenes]);
+    return JSON.stringify([R.mode, plan.items.map(i => `${i.a.key}:${i.to}`), plan.named, plan.nogenes, plan.ticked, plan.same, plan.name]);
+}
+
+// Rename's name box: built once, kept across renders.
+function nameInput() {
+    if (R.input) return R.input;
+    const input = h('input.PZ2QoL_renameInput', { type: 'text', maxlength: '30', placeholder: 'New name' });
+    let timer = 0;
+    input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            try {
+                render();
+            }
+            catch (e) {
+                reportError('ui', 'Rename card failed', e, { silent: true });
+            }
+        }, 250);
+    });
+    // typing goes to the box, not to the game's shortcuts
+    input.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' && e.keyCode !== 27) e.stopPropagation();
+    });
+    input.addEventListener('click', e => e.stopPropagation());
+    R.input = input;
+    return input;
+}
+
+// Rename: the box, then what a click would do with the ticked animals.
+function namePlanBlock(plan) {
+    const n = plan.items.length;
+    const out = [h('div.PZ2QoL_renameField', null, h('span', { text: 'New name' }), nameInput())];
+    let text;
+    if (!plan.ticked) text = 'Tick the animals to rename in the storage list.';
+    else if (!plan.name) text = `Type the new name for the ${plan.ticked} ticked.`;
+    else if (!n) text = `Nothing to rename: the ${plan.ticked} ticked are called "${plan.name}" already.`;
+    else text = `${n} ticked animal${n === 1 ? '' : 's'} get${n === 1 ? 's' : ''} the name "${plan.name}".`;
+    out.push(h('div.PZ2QoL_renameText', { text }));
+    if (n && plan.same) out.push(h('div.PZ2QoL_renameSoft', { text: `Left as they are: ${plan.same} called that already.` }));
+    for (const i of plan.items.slice(0, 3)) out.push(h('div.PZ2QoL_renameRow', { text: `${i.from} → ${i.to}`, title: `${i.from} → ${i.to}` }));
+    if (n > 3) out.push(h('div.PZ2QoL_renameSoft', { text: `…and ${n - 3} more.` }));
+    out.push(h('div.PZ2QoL_renameSoft', { text: `One at a time, ${Math.round(getPaceMs('lister') / 1000)} s apart (the listing pace). At most 30 characters, no "|".` }));
+    out.push(h('div.PZ2QoL_renameBtns', null,
+        n && !R.starting ? btn(`Rename ${n}`, () => start(plan), 'positive') : null,
+        btn('Close', () => close())));
+    return out;
 }
 
 function planBlock(plan) {
@@ -169,17 +237,36 @@ function runBlock(s) {
 
 function render() {
     if (!R.card || !R.open) return;
+    // typing in the name box: it keeps the focus across this render
+    const typing = !!R.input && document.activeElement === R.input;
     clear(R.body);
+    setHeader();
     const s = ownState();
     let parts;
     if (s) parts = runBlock(s);
     else {
         const plan = currentPlan();
         R.sig = planSig(plan);
-        parts = planBlock(plan);
+        parts = R.mode === 'name' ? namePlanBlock(plan) : planBlock(plan);
     }
     if (R.message) R.body.appendChild(h('div.PZ2QoL_renameNote', { text: R.message }));
     for (const p of parts) if (p) R.body.appendChild(p);
+    if (typing && R.input.parentNode) {
+        try {
+            R.input.focus();
+        }
+        catch (e) {
+            // typing again works
+        }
+    }
+}
+
+function setHeader() {
+    if (!R.title) return;
+    const name = R.mode === 'name';
+    R.title.textContent = cardName();
+    R.subtitle.textContent = name ? 'One name you type, for the animals ticked in the storage list'
+        : 'Gene score, breeder score, name, Vitality, Longevity: "7987 Monifa 5858"';
 }
 
 function place() {
@@ -206,9 +293,10 @@ function install() {
         h('div.PZ2QoL_cardHeader', null,
             icon('IconGenetics', 'brown', 'md'),
             h('div.PZ2QoL_cardTitles', null,
-                h('div.PZ2QoL_cardTitle', { text: 'Gene names' }),
-                h('div.PZ2QoL_cardSubtitle', { text: 'Gene score, breeder score, name, Vitality, Longevity: "7987 Monifa 5858"' }))),
+                R.title = h('div.PZ2QoL_cardTitle', { text: 'Gene names' }),
+                R.subtitle = h('div.PZ2QoL_cardSubtitle', { text: '' }))),
         R.body);
+    setHeader();
     R.card.style.display = 'none';
     document.body.appendChild(R.card);
     onEngineState(s => {
@@ -230,13 +318,34 @@ function close() {
 // and the Rename button); a click while it is open closes it, unless a run
 // is going.
 export function toggleGeneNames() {
+    toggleMode('genes');
+}
+
+// The storage bar's Rename button: the same card for a name the player
+// types, given to the ticked animals.
+export function toggleRename() {
+    toggleMode('name');
+}
+
+function toggleMode(mode) {
     install();
-    if (R.open) return close();
+    const running = ownState() && ownState().phase === 'running';
+    if (R.open && (R.mode === mode || running)) return close();
+    if (R.open) {
+        // the other button while the card is open: switch it over
+        R.mode = mode;
+        R.message = '';
+        R.req = '';
+        render();
+        place();
+        return;
+    }
+    R.mode = mode;
     R.open = true;
     R.message = '';
     // a finished run of ours: start from the plan again
     if (ownState() && ownState().phase !== 'running') R.req = '';
-    breadcrumb('rename_open');
+    breadcrumb(mode === 'name' ? 'rename_name_open' : 'rename_open');
     render();
     place();
     clearInterval(R.timer);
@@ -249,7 +358,7 @@ export function toggleGeneNames() {
             if (R.ticks % 4 === 0 && R.open && !R.starting && !ownState() && planSig(currentPlan()) !== R.sig) render();
         }
         catch (e) {
-            reportError('ui', 'Gene names card failed', e, { silent: true });
+            reportError('ui', `${cardName()} card failed`, e, { silent: true });
         }
     }, 300);
 }

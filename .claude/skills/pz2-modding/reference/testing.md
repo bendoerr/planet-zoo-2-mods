@@ -386,6 +386,18 @@ Run all of these before installing a build.
   (`gameGrades(ownGrades(strands))` gives the storage bar's name). Harness `kin_genenames.mjs` (HUD, kin fixture, a fake
   `PZ2QoL_KinRename`): the header button, the strip (count, "Left as they are", examples, Rename N), nothing sent before
   Rename, one request per lion without a gene name, the done line, Close, the strip inside the board.
+- Rename, one typed name (2026-12-06): `renamecore.test.mjs` (`typedName`: no `|` or control characters, single
+  spaces, 30 characters; `isCheatName`: the game's rename cheats, `DaveyT#rrggbb` too; `planFixedNames`: those called
+  that already left alone; the job line). `test_pz2qol.lua`: `PZ2QoL_KinRename` takes a typed name, never a cheat
+  name or an empty one. Harness `desk_rename.mjs` step 5: the Rename chip under Gene names (bar still <= 90 px),
+  nothing ticked says so, two ticked get the typed name in one rename job, the box keeps the focus through redraws,
+  Gene names switches the card over. `kin_genenames.mjs` step 4: Rename only in the "N selected" pill, a cheat name
+  offers no Rename, one request per selected lion, Clear empties the plan.
+- Desk fixed price (2026-12-06): `listercore.test.mjs` (`parsePrice`, `withFixedPrice`: every row's job line at
+  the price, blocked rows still left out). Harness `desk_market.mjs` step 3b: Price Fixed hides the offset and the
+  market check, List stays off until a price is typed, "List 1 animal at 1,500 CC", the job's price, the box
+  keeps the focus, back to Recommended. Run alone or in lanes, `desk_market` (worst first, 2 of 3 ticked) and
+  `desk_rename` (bar 108 px in lanes, 85 px alone) failed on main 4b1a3b4 too.
 - "Find a habitat": `node --test tests/storagesend.test.mjs` (`storagesendcore.js`: ranking, skip
   reasons, the one-at-a-time run with fake game and clock: pauses, 8 s after a refusal online, busy
   wait, Stop); Lua `tests/lua/test_storagesend.lua` (same `lua.exe` command; arm/take/disarm/expiry/
